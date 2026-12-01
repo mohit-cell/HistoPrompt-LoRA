@@ -6,9 +6,13 @@
 - Shared upstream repository: `https://github.com/mohit-cell/HistoPrompt-LoRA.git`.
 - The local repository uses that shared repository as `origin`.
 - GitHub write access for `vineeth-23` is confirmed.
+- All current work must be performed only on `vineeth-dev-v1`; `main` and `mohit-dev-v1` are out of scope unless the user explicitly changes this decision.
 - No model, dataset, training, or evaluation implementation exists yet.
 - The workspace currently contains the assignment description, the reference proposal, and CVLab server instructions.
 - CVLab account access is unresolved: authentication to `bigeye` failed and must be corrected by the TA before cluster setup. No credential is stored here.
+- Development is design-first and incremental. Each approved phase must be implemented, tested, reviewed, and accepted before the next phase begins.
+- Code quality is a grading/review concern: use pragmatic SOLID design, modular contracts, focused tests, type hints, clear naming, and concise comments for non-obvious behavior.
+- The current planning artifacts are `docs/DESIGN.md` and `docs/IMPLEMENTATION_PLAN.md`; both remain drafts until user review.
 
 ## Collaboration Plan
 

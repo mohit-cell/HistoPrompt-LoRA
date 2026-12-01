@@ -12,8 +12,10 @@ Read these sources before planning or implementing material changes:
 
 1. `CV-Proj-Descrpn.png` - the assignment description and binding project goals.
 2. `PROJECT_CONTEXT.md` - durable decisions, current hypotheses, constraints, and unresolved questions.
-3. `cv_project (1).pdf` - a reference proposal, not a fixed implementation specification.
-4. The current code, tests, experiment records, and user instructions.
+3. `docs/DESIGN.md` - the reviewed system design and component contracts.
+4. `docs/IMPLEMENTATION_PLAN.md` - the approved incremental phases and test gates.
+5. `cv_project (1).pdf` - a reference proposal, not a fixed implementation specification.
+6. The current code, tests, experiment records, and user instructions.
 
 When sources disagree, follow this priority:
 
@@ -52,6 +54,16 @@ Changes intended to improve accuracy may include the backbone, self-supervised o
 6. Run controlled ablations and scale only after smoke tests pass.
 7. Preserve experiment configurations, seeds, metrics, checkpoints, and environment information needed to reproduce conclusions.
 
+## Incremental Delivery Policy
+
+- Work only on one approved phase from `docs/IMPLEMENTATION_PLAN.md` at a time.
+- Do not implement a later phase early, even when doing so appears convenient.
+- Start each phase with the smallest meaningful failing test or validation check.
+- Implement only enough behavior to satisfy the approved phase, then refactor without changing behavior.
+- Run the phase's focused tests and the broader regression suite before requesting approval to continue.
+- Do not start the next phase until the current phase's acceptance criteria are satisfied, evidence is recorded, and the user approves continuation.
+- If evidence invalidates the design, update the design and plan for review rather than forcing the implementation to match an obsolete plan.
+
 ## Collaboration Ownership
 
 - Sai Vineeth Kotha owns the visual-prompt workstream.
@@ -62,17 +74,29 @@ Changes intended to improve accuracy may include the backbone, self-supervised o
 - Avoid editing another owner's active module without coordination. Shared training, data, evaluation, and configuration changes require review for compatibility with both workstreams.
 - Every workstream must include focused tests and a standalone experiment mode before combined prompt-plus-LoRA experiments are treated as valid.
 
+## Branch Policy
+
+- All work performed for Sai Vineeth Kotha in this workspace must remain on `vineeth-dev-v1`.
+- Do not commit or push directly to `main` or `mohit-dev-v1` unless the user explicitly changes this policy.
+- Keep commits small, reviewable, and limited to one approved concern.
+- Pull or fetch before publishing when the remote branch may have changed, and never rewrite shared history without explicit agreement.
+
 ## Engineering Rules
 
 - Prefer configuration-driven experiments over hard-coded variants.
 - Keep dataset, model, training, and evaluation components modular.
+- Apply SOLID principles pragmatically: single responsibilities, extension through narrow interfaces, substitutable implementations, small consumer-specific interfaces, and dependency inversion at model/data/training boundaries.
+- Avoid speculative abstractions. Introduce an interface only when it protects an identified variation point or enables isolated testing.
+- Prefer explicit typed data contracts and dependency injection over hidden global state.
+- Use descriptive names and small functions. Add concise comments or docstrings for non-obvious intent, invariants, tensor shapes, domain-routing behavior, and research rationale; do not narrate self-evident syntax.
+- Keep public APIs documented and make errors actionable.
 - Add tests for split integrity, domain routing, label isolation, parameter freezing, EMA behavior, prompt insertion/removal, LoRA enable/disable behavior, checkpoint restoration, and metric computation.
 - Make hospital/domain identifiers explicit metadata; do not infer domains from labels or filenames when official metadata exists.
 - Verify which parameters receive gradients for every experiment.
 - Start with small subsets and short runs before consuming full GPU allocations.
 - Measure DataLoader throughput and GPU utilization before long runs.
 - Do not commit datasets, checkpoints, credentials, secrets, generated caches, or temporary render files.
-- Do not commit, push, download large assets, launch cluster training, or alter external systems without explicit user authorization.
+- Do not download large assets, launch cluster training, or alter external systems without explicit user authorization. Repository documentation and approved work may be committed and pushed only to `vineeth-dev-v1` under the branch policy above.
 
 ## Durable Context
 
