@@ -5,7 +5,7 @@
 - Repository initialized on 2026-11-30.
 - Shared upstream repository: `https://github.com/mohit-cell/HistoPrompt-LoRA.git`.
 - The local repository uses that shared repository as `origin`.
-- GitHub write access for `vineeth-23` is pending collaborator permission from the repository owner; the local foundation commit is ready to push afterward.
+- GitHub write access for `vineeth-23` is confirmed.
 - No model, dataset, training, or evaluation implementation exists yet.
 - The workspace currently contains the assignment description, the reference proposal, and CVLab server instructions.
 - CVLab account access is unresolved: authentication to `bigeye` failed and must be corrected by the TA before cluster setup. No credential is stored here.
