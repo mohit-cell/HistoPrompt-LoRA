@@ -9,10 +9,18 @@
 - All current work must be performed only on `vineeth-dev-v1`; `main` and `mohit-dev-v1` are out of scope unless the user explicitly changes this decision.
 - No model, dataset, training, or evaluation implementation exists yet.
 - The workspace currently contains the assignment description, the reference proposal, and CVLab server instructions.
-- CVLab account access is unresolved: authentication to `bigeye` failed and must be corrected by the TA before cluster setup. No credential is stored here.
+- CVLab account and GPU visibility are confirmed through the VPN: on 2026-12-02, user `vineeth` authenticated through `bigeye` to `biglens` and successfully ran `nvidia-smi`. GPUs 1-3 are NVIDIA GeForce RTX 2080 Ti devices with 11,264 MiB each and were idle at the time of the check. GPU 0 reported an unknown device-handle error and must not be used, consistent with the lab's cooling warning. GPU device nodes are accessible to the account. System Python on `biglens` does not include PyTorch, so an approved environment must be created before a CUDA smoke test or training run. No credential is stored here.
+- Additional host check on 2026-12-02: `bigiris` was reachable but rejected the `vineeth` account credential, suggesting that the account is not synchronized or authorized there. `bignet` authentication succeeded and exposed four NVIDIA TITAN Xp GPUs with 12,288 MiB each, but all four were heavily occupied at the time of inspection (about 8.8 GB used and 86-98% utilization). No credential is stored here.
 - Development is design-first and incremental. Each approved phase must be implemented, tested, reviewed, and accepted before the next phase begins.
 - Code quality is a grading/review concern: use pragmatic SOLID design, modular contracts, focused tests, type hints, clear naming, and concise comments for non-obvious behavior.
-- The current planning artifacts are `docs/DESIGN.md` and `docs/IMPLEMENTATION_PLAN.md`; both remain drafts until user review.
+- `docs/IMPLEMENTATION_PLAN.md` was rewritten on 2026-12-03 as the detailed step-by-step prompt-workstream plan for one combined shared-plus-hospital prompt SSL run. It remains pending final user review; no implementation is authorized yet. `docs/DESIGN.md` still contains obsolete trainable-backbone and multi-experiment sections and must be reconciled in Phase 0 before application code begins.
+- Read-only Camelyon17-WILDS schema inspection completed on 2026-12-03 from the official WILDS implementation and dataset page. No Camelyon17 files or installed application code are present in this workspace, so local counts, distributions, decoding, and storage location remain unverified. Official implementation facts to verify after locating the lab copy: version 1.0; native RGB patches 96x96; binary tumor target indicating tumor in the central 32x32 region; metadata source columns used by the adapter include `center`, `slide`, `patient`, `node`, `x_coord`, `y_coord`, and `tumor`; WILDS item metadata is exposed as `['hospital', 'slide', 'y']`, where `y` duplicates the target. Official split IDs are `train=0`, `id_val=1`, `test=2`, and OOD `val=3`; center 1 is assigned OOD validation and center 2 OOD test, with source centers 0, 3, and 4 retaining their official train/id_val assignments. The adapter constructs patch paths from patient/node/x/y and must not infer hospital from filenames. The official `mixed-to-test` scheme is not allowed for this project; use `official` only. The WILDS package may download about 10.66 GB compressed, so no download is authorized yet.
+- CVLab storage check on 2026-12-03: `biglens:/data/add_disk0` is an 11 TB shared filesystem with only 22 GB available and reported 100% use; this is insufficiently safe for a roughly 10.66 GB compressed Camelyon17 archive plus extracted data. No dataset download was started. The `/home` mount is shared and limited; do not place the dataset there. Before download, identify another approved mass-storage/NFS path with adequate free space and confirm whether Camelyon17 already exists there. The broad `find` over `/home` produced expected permission-denied messages for other users' directories and did not constitute a complete dataset inventory.
+- A follow-up `df -hT` check on 2026-12-03 found `bigtensor.cs.stonybrook.edu:/data` mounted at `/nfs/bigtensor.cs.stonybrook.edu` with 111 GB free. This is the suitable candidate for the dataset, pending a write-permission check and a scoped search for an existing Camelyon17 copy. Do not use the 16 GB `small_data` submount or the nearly-full shared `/home` mount.
+- CVLab environment check on 2026-12-03: Conda is not available on `biglens`; system Python is `/usr/bin/python3` 3.12.3, `venv` is available, PyTorch is not installed, and pip is not available through the system Python command. Use a project-specific `venv`/pip environment rather than system Python or Conda. Do not create or install it until the user authorizes Phase 1.
+- Camelyon17-WILDS v1.0 was downloaded and extracted on 2026-12-03 to `/nfs/bigtensor.cs.stonybrook.edu/vineeth/datasets/camelyon17_v1.0`. The archive passed `gzip -t`, extraction produced both `metadata.csv` and `patches/`, and the dataset occupies about 11 GB with roughly 90 GB remaining on the NFS mount. The archive remains alongside the extracted dataset. No data is stored in the repository.
+- Dataset audit completed on 2026-12-03: `metadata.csv` has 455,954 rows, an unlabeled first index column plus `patient,node,x_coord,y_coord,tumor,slide,center,split`, and zero missing values in every named field. Raw CSV `split` contains only 410,359 rows with `0` and 45,595 with `1`; this is expected because the official WILDS adapter overrides all center 1 rows to OOD `val=3` and all center 2 rows to OOD `test=2`, while retaining raw split values for centers 0, 3, and 4. Effective official counts are: source train `302,436` (centers 0/3/4 with raw split 0), source ID validation `33,560` (centers 0/3/4 with raw split 1), OOD validation `34,904` (center 1), and OOD test `85,054` (center 2). Tumor labels are exactly balanced overall (`227,977` each); source train is nearly balanced (`205,031` normal and `205,328` tumor). Centers are distributed as 0=`59,436`, 1=`34,904`, 2=`85,054`, 3=`129,838`, 4=`146,722`; slides span IDs 0-49. The first CSV column is a row index, not a model feature or domain field, and must not enter the SSL contract.
+- Final dataset path/decode audit completed on 2026-12-03: PNG count equals metadata rows (`455,954`), all generated metadata paths exist, all `(patient,node,x_coord,y_coord)` keys are unique, and effective split counts reproduce the official mapping exactly. The sampled image check loaded all sampled files at `96x96`; the reported 101 mode mismatches were valid `RGBA` images, not decode failures. The loader must call `convert('RGB')` before transforms, matching the official WILDS adapter, and then enforce tensor shape `3x96x96`.
 
 ## Collaboration Plan
 
@@ -63,35 +71,51 @@ These are hypotheses to test, not commitments. DINOv3, the last-two-block strate
 
 ## Current Working Hypotheses
 
-These choices are reasonable first implementations but remain provisional:
+The mentor approved the following prompt-workstream direction on 2026-12-02. It supersedes the earlier E1/E2/E3 prompt-training matrix:
 
 - Pretrained backbone: DINOv3 ViT-S/16, subject to access, compatibility, and baseline quality.
 - Prompt placement: insert prompts once before the last two transformer blocks to limit backward-pass cost while allowing prompt-backbone interaction.
-- Prompt types: one shared prompt bank plus source-hospital-specific prompt banks selected from official domain metadata.
+- Prompt types: train one shared prompt bank and source-hospital-specific prompt banks together in a single SSL configuration; select the hospital bank using official domain metadata. Hospital-prompt dropout is approved within this same run so the shared bank is explicitly trained without hospital prompts on a subset of samples.
+- Prompt initialization: initialize both shared and hospital-specific prompt embeddings independently from a zero-mean truncated-normal distribution with standard deviation 0.1, within the mentor-approved 0.1-0.2 range. Seed initialization reproducibly and validate initial prompt and patch-token norms before the full run.
+- Intended prompt roles: shared prompts should encode source-hospital-common, transferable histopathology structure, while routed hospital prompts should absorb site-specific staining, scanner, acquisition, and tissue-distribution effects. This separation is an inductive bias from sharing/routing, not an identified or guaranteed disentanglement; the combined-only experiment cannot attribute learned information to either bank independently.
+- Trainable SSL parameters: freeze the entire pretrained backbone, including the final two blocks. Update the student prompt tokens and temporary student projection head by gradient descent; update the corresponding teacher prompt state and teacher projection head by EMA. Discard both projection heads after SSL.
+- Experiment scope: do not run separate backbone-only, shared-only, or shared-plus-domain SSL training experiments for the prompt workstream. A frozen pretrained baseline and multiple inference modes remain necessary evaluations, not additional SSL experiments.
 - LoRA starting point: rank 8 on query and value projections in the final two blocks; compare other projection subsets and ranks if warranted.
-- Trainable backbone: final two blocks initially; expand or reduce based on validation accuracy, stability, and compute.
-- Teacher: mirror the student's trainable architecture and update the corresponding backbone, prompt, LoRA, and projection-head parameters by EMA. Treat alternative asymmetric teachers as later experiments.
+- Teacher/objective: use DINO-style multi-crop self-distillation. The teacher receives two global crops; the student receives those two global crops plus six local crops. Optimize the student prompts and temporary projection head; update the teacher prompt state and projection head by EMA; keep all backbone blocks frozen.
+- SSL loss: the mentor approved the CLS-level DINO self-distillation loss. Pass each view's final normalized CLS token through its branch's projection head, center and sharpen the stop-gradient teacher outputs, and minimize cross-entropy from each teacher global view to the eligible student global/local views while excluding identical global-view pairs. For the initial single configuration, do not add iBOT, KoLeo, Gram, tumor-label, or patch-level losses.
+- Crop constraint: Camelyon17 patches are only 96x96, so local crops must retain diagnostically meaningful tissue and be resized to a ViT-compatible input size. Avoid local views whose effective field of view or token grid is too small to support a meaningful teacher target.
 - Image size: begin with a configurable 128x128 path only after verifying that resizing from the native 96x96 patches helps rather than harms performance.
-- Compute: one 16-24 GB GPU should support development and likely ViT-S experiments using mixed precision, small microbatches, and gradient accumulation. Multiple GPUs are optional acceleration.
+- Downstream representation: use the final LayerNorm-normalized CLS token as the fixed feature for the linear tumor classifier in every evaluation mode. Do not concatenate prompt or patch tokens into the classifier input.
+- Compute: the currently verified `biglens` GPUs provide about 11 GB each, not the previously assumed 16-24 GB. Begin with mixed precision, small microbatches, gradient accumulation, and measured memory smoke tests; use a larger approved GPU host only if the verified configuration does not fit. Multiple GPUs are optional acceleration rather than a requirement.
+- Approved initial optimization configuration: AdamW with prompt learning rate 1e-3 and zero prompt weight decay; projection-head learning rate 5e-4, weight decay 0.04 on weights, and zero decay on biases/norm parameters; betas (0.9, 0.999); 20 epochs; two-epoch linear warmup followed by cosine decay to 1e-6; effective batch size 256; EMA momentum cosine-scheduled from 0.992 to 1.0; student temperature 0.1; teacher temperature warmed from 0.04 to 0.07 over two epochs; global gradient clipping at 3.0; FP16 autocast with gradient scaling; projection-head last layer frozen for epoch 1; seed 42.
+- Configuration revision policy: memory-only changes to per-device microbatch, gradient accumulation, worker count, and execution topology are allowed when the effective batch and optimization semantics remain fixed. Scientific changes may be made only in response to correctness/stability diagnostics or source/ID/OOD-validation evidence, must be documented with rationale, and must never use the final OOD test split. Do not silently change scientific hyperparameters partway through a run; restart or version the run when a material setting changes.
+
+## DINOv3 Viability Check
+
+- The official DINOv3 release includes a 21M-parameter ViT-S/16 backbone with 12 transformer blocks, 384-dimensional tokens, four storage/register tokens, and patch size 16.
+- The official ViT-S/16 weights exist, but access is gated. The current environment received an unauthenticated `GatedRepo` response from the official Hugging Face repository; checkpoint access must be accepted and authenticated before the weights can be downloaded and verified. No checkpoint was downloaded during this check.
+- Late prompt insertion is technically feasible through a narrow backbone adapter because the official implementation exposes the blocks as a `ModuleList`. The adapter can run the first ten blocks, insert prompts as non-spatial prefix tokens before the patch-token suffix, and run the final two blocks.
+- DINOv3's RoPE attention derives the number of non-spatial prefix tokens from the sequence length minus the spatial patch grid, so added prompts can remain non-spatial without shifting patch coordinates. The adapter must still preserve the order `[CLS, storage/register, prompts, patches]` and explicitly separate prompt tokens from patch tokens in its outputs.
+- Native 96x96 and resized 128x128 inputs are both technically valid multiples of patch size 16, producing 6x6 and 8x8 patch grids respectively. Technical compatibility does not establish accuracy: E0 must compare the approved preprocessing choices on OOD validation before the resolution is fixed.
 
 ## Evaluation Design
 
-The original proposal's E2 configuration combines shared and hospital-specific prompts, so it cannot isolate their individual effects. Use a more informative controlled matrix when resources permit:
+The prompt workstream will train one SSL configuration:
 
-- E0: pretrained backbone, no self-supervised adaptation.
-- E1: backbone-only self-supervised adaptation.
-- E2: backbone adaptation plus shared prompts.
-- E3: E2 plus hospital-specific prompts.
-- E4: E3 plus hospital-specific LoRA.
+- Frozen pretrained DINOv3 backbone.
+- Shared prompts plus the hospital-specific bank selected for each source sample.
+- No tumor labels in the SSL objective or routing.
+- No backbone weight updates.
 
-For adapted models, evaluate at least two inference modes where applicable:
+Evaluate the single trained checkpoint in three modes:
 
-1. Strict backbone-only: remove all prompt and LoRA modules. This directly satisfies the assignment.
-2. Transferable shared representation: retain only modules that do not require the unseen hospital identity, such as shared prompts.
+1. Strict backbone-only: remove all prompts. Because the backbone never changes, this must reproduce the frozen pretrained baseline within tolerance and satisfies the required stripped evaluation.
+2. Transferable shared representation: retain shared prompts and remove hospital-specific prompts for unseen-hospital evaluation. This is the primary learned OOD representation.
+3. Source-domain diagnostic: retain shared and correctly routed hospital-specific prompts only on known source hospitals; do not report it as an unseen-hospital result.
 
-Optional test-time combinations are separate experiments and must not replace the strict backbone-only evaluation.
+Use the approved hospital-prompt dropout within the same training run with probability 0.5. Draw one dropout decision per source image and reuse it for every global/local crop and for both the student and teacher branches, preventing inconsistent conditioning within a teacher-student target pair. Shared prompts are always retained. This balances shared-only and shared-plus-hospital training examples, avoids a second training experiment, and reduces train/evaluation mismatch. Treat 0.5 as the fixed single-run configuration rather than a tuning parameter.
 
-Use matched data, augmentations, training steps, optimizer budgets, and evaluation procedures for claims about component effects. Repeat the most important comparisons across multiple seeds when feasible.
+This single-training-run design cannot attribute gains separately to shared and hospital-specific prompts. Report that limitation explicitly and do not claim a component-level ablation.
 
 Primary metric:
 
@@ -109,6 +133,8 @@ Supporting metrics:
 ## Data Pipeline Plan
 
 Data preparation precedes model modification.
+
+Before any implementation begins, review Camelyon17-WILDS and its official API/schema in detail. Document the meaning, type, provenance, and permitted use of every field needed by the project, including image data, tumor label, hospital/domain metadata, official split identifiers, and stable sample identifiers. Report that understanding to the user and resolve any questions or ambiguities with the user before writing code.
 
 The self-supervised loader should return multiple augmented views, official hospital/domain metadata, and a stable sample identifier. Tumor labels must not enter the self-supervised loss or domain-routing logic.
 
@@ -132,7 +158,6 @@ The first end-to-end milestone is the E0 frozen-backbone linear-probe baseline. 
 Candidate changes to test rather than assume include:
 
 - Stronger or pathology-specific pretrained backbones.
-- DINO-style, VICReg-style, contrastive, masked-image, or hybrid self-supervised objectives.
 - Shallow versus deep prompts and different prompt counts.
 - Shared-only, domain-only, and shared-plus-domain prompts.
 - LoRA projection targets, rank, scaling, dropout, and shared versus domain-specific adapters.
@@ -141,7 +166,6 @@ Candidate changes to test rather than assume include:
 - Histopathology-specific stain/color augmentations and normalization.
 - Native 96x96 versus resized inputs and alternative patch sizes.
 - Domain-module dropout during adaptation so transferable components cannot depend entirely on modules removed at inference.
-- Feature choices for the downstream probe, such as CLS, pooled patch tokens, or concatenated representations.
 
 Adopt a change only when its validation evidence, reproducibility, and compute tradeoff justify it.
 
@@ -159,7 +183,7 @@ Adopt a change only when its validation evidence, reproducibility, and compute t
 ## Open Decisions
 
 - Exact pretrained backbone and checkpoint access.
-- Self-supervised objective and loss details.
+- Exact DINO centering implementation and projection-head dimensions/prototype count.
 - Exact official split and probe-training protocol after inspecting WILDS APIs.
 - Prompt token counts, placement, initialization, and positional handling.
 - LoRA target projections, rank, scaling, and shared/domain-specific structure.
@@ -176,3 +200,11 @@ Resolve these through small controlled experiments, not by treating the proposal
 - Never store passwords, temporary credentials, tokens, SSH private keys, or secrets in the repository.
 - Keep local and cluster secret files outside version control.
 - The previously discussed temporary cluster credential must be changed after the TA restores account access.
+
+## Phase 1 Foundation (2026-12-03)
+
+- CVLab has no Conda installation and system Python has no PyTorch; use a project-local `venv`/pip environment when setup is authorized.
+- The repository foundation now includes a `pyproject.toml`, typed host-independent configuration, optional dependency-safe seeding utilities, example configuration, and standard-library tests.
+- Phase 1 verification passed with `PYTHONPATH=src python3 -m unittest discover -s tests -v`, bytecode compilation, and `git diff --check`. PyTorch/model/data code is intentionally deferred to later approved phases.
+- Phase 2 adds dependency-neutral `RawSample`, `SSLBatch`, `EvaluationBatch`, and `SyntheticView` contracts plus a deterministic multi-hospital fixture. Eleven tests pass; SSL batches contain no tumor-label field, while evaluation batches retain labels for downstream use only.
+- Phase 3 adds the Camelyon17 metadata adapter with official center/split mapping, stable sample paths, an integrity audit, and a deterministic 2-global/6-local Pillow crop policy. The implementation is dependency-lazy; the actual CVLab audit/render/throughput run remains a review step before model work.

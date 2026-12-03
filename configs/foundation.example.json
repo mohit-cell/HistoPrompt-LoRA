@@ -1,0 +1,7 @@
+{
+  "run_name": "phase1-foundation",
+  "seed": 42,
+  "data_root": "/path/to/camelyon17_v1.0",
+  "output_root": "outputs",
+  "deterministic": true
+}

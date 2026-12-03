@@ -23,3 +23,12 @@ wandb/
 *.pt
 *.pem
 *.key
+build/
+dist/
+*.egg-info/
+coverage.xml
+.coverage
+
+# Local experiment configuration and reports
+config.local.json
+*.log
