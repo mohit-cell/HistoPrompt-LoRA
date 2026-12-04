@@ -1,0 +1,62 @@
+"""Atomic, resumable checkpoints for prompt-only SSL runs."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import random
+import tempfile
+from pathlib import Path
+from typing import Any
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def save_checkpoint(path: str | Path, *, student: Any, teacher: Any, loss: Any,
+                    optimizer: Any, epoch: int, step: int, config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Save all state needed to resume, using a same-directory atomic rename."""
+    try:
+        import torch
+    except ImportError as exc:  # pragma: no cover
+        raise RuntimeError("PyTorch is required for checkpointing") from exc
+    target = Path(path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "student": student.state_dict(), "teacher": teacher.state_dict(),
+        "loss": loss.state_dict(), "optimizer": optimizer.state_dict(),
+        "epoch": int(epoch), "step": int(step), "config": config or {},
+        "rng_python": random.getstate(), "rng_torch": torch.get_rng_state(),
+        "rng_cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+    }
+    fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+    os.close(fd)
+    temporary_path = Path(temporary)
+    try:
+        torch.save(payload, temporary_path)
+        os.replace(temporary_path, target)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+    return {"path": str(target), "sha256": _sha256(target), "epoch": int(epoch), "step": int(step)}
+
+
+def load_checkpoint(path: str | Path, *, student: Any, teacher: Any, loss: Any, optimizer: Any) -> dict[str, Any]:
+    try:
+        import torch
+    except ImportError as exc:  # pragma: no cover
+        raise RuntimeError("PyTorch is required for checkpointing") from exc
+    payload = torch.load(Path(path).expanduser(), map_location="cpu", weights_only=False)
+    student.load_state_dict(payload["student"])
+    teacher.load_state_dict(payload["teacher"])
+    loss.load_state_dict(payload["loss"])
+    optimizer.load_state_dict(payload["optimizer"])
+    random.setstate(payload["rng_python"])
+    torch.set_rng_state(payload["rng_torch"])
+    if payload.get("rng_cuda") is not None and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(payload["rng_cuda"])
+    return {"epoch": int(payload["epoch"]), "step": int(payload["step"]), "config": payload.get("config", {})}

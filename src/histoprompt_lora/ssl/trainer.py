@@ -1,0 +1,56 @@
+"""Small deterministic DINO trainer used by the Phase 6 synthetic gate."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .ema import ema_update
+
+
+class DINOTrainer:
+    """Optimize student head/prompts while keeping the teacher detached."""
+
+    def __init__(self, *, student_head: Any, teacher_head: Any, dino_loss: Any,
+                 optimizer: Any, ema_momentum: float = 0.996,
+                 accumulation_steps: int = 1, clip_grad_norm: float | None = 3.0) -> None:
+        if accumulation_steps <= 0:
+            raise ValueError("accumulation_steps must be positive")
+        if not 0 <= ema_momentum <= 1:
+            raise ValueError("ema_momentum must be in [0, 1]")
+        self.student_head, self.teacher_head = student_head, teacher_head
+        self.dino_loss, self.optimizer = dino_loss, optimizer
+        self.ema_momentum = ema_momentum
+        self.accumulation_steps = accumulation_steps
+        self.clip_grad_norm = clip_grad_norm
+        self._pending_steps = 0
+        self.optimizer.zero_grad(set_to_none=True)
+        for parameter in self.teacher_head.parameters():
+            parameter.requires_grad_(False)
+
+    def train_batch(self, student_features: Any, teacher_features: Any) -> float:
+        """Consume eight student and two teacher feature tensors; return loss."""
+        if len(student_features) != 8 or len(teacher_features) != 2:
+            raise ValueError("expected eight student and two teacher views")
+        student_logits = [self.student_head(features) for features in student_features]
+        with __import__("torch").no_grad():
+            teacher_logits = [self.teacher_head(features) for features in teacher_features]
+        loss = self.dino_loss(student_logits, teacher_logits)
+        (loss / self.accumulation_steps).backward()
+        self._pending_steps += 1
+        if self._pending_steps >= self.accumulation_steps:
+            self.optimizer_step()
+        return float(loss.detach().cpu())
+
+    def optimizer_step(self) -> None:
+        torch = __import__("torch")
+        if self.clip_grad_norm is not None:
+            torch.nn.utils.clip_grad_norm_(self.student_head.parameters(), self.clip_grad_norm)
+        self.optimizer.step()
+        self.optimizer.zero_grad(set_to_none=True)
+        ema_update(self.teacher_head, self.student_head, self.ema_momentum)
+        self._pending_steps = 0
+
+    def flush(self) -> None:
+        """Apply a final partial accumulation window at epoch end."""
+        if self._pending_steps:
+            self.optimizer_step()
