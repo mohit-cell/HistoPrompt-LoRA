@@ -81,7 +81,8 @@ def train_linear_probe(
         scores = logits[:, 1].sigmoid().detach().cpu().tolist()
         labels = validation_labels.detach().cpu().tolist()
         preds = predictions.detach().cpu().tolist()
-    metrics = {"loss": float(loss.detach().cpu()), "accuracy": accuracy(labels, preds), "roc_auc": binary_roc_auc(labels, scores)}
+    roc_auc = binary_roc_auc(labels, scores) if len(set(labels)) == 2 else float("nan")
+    metrics = {"loss": float(loss.detach().cpu()), "accuracy": accuracy(labels, preds), "roc_auc": roc_auc}
     return classifier, metrics
 
 

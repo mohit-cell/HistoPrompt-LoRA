@@ -42,8 +42,22 @@ def make_transform(resolution: int):
 
 
 def records_for_split(adapter: Camelyon17Metadata, split: str, limit: int | None):
-    records = (record for record in adapter.records() if record.effective_split == split)
-    return list(records)[:limit] if limit else list(records)
+    records = [record for record in adapter.records() if record.effective_split == split]
+    if not limit or limit >= len(records):
+        return records
+    # Smoke subsets must retain both classes so cross-entropy and ROC-AUC are
+    # meaningful; the full baseline still uses the complete official split.
+    by_label = {0: [], 1: []}
+    for record in records:
+        by_label[record.tumor].append(record)
+    selected = []
+    index = 0
+    while len(selected) < limit and (index < len(by_label[0]) or index < len(by_label[1])):
+        for label in (0, 1):
+            if index < len(by_label[label]) and len(selected) < limit:
+                selected.append(by_label[label][index])
+        index += 1
+    return selected
 
 
 def main() -> None:
