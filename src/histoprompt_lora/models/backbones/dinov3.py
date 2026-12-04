@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 from pathlib import Path
+import sys
 from typing import Any
 
 
@@ -65,7 +66,17 @@ def load_dinov3_vits16(repo_dir: str | Path, checkpoint: str | Path) -> Any:
         import torch  # type: ignore[import-not-found]
     except ImportError as exc:  # pragma: no cover - environment-dependent
         raise RuntimeError("PyTorch is required to load DINOv3") from exc
-    model = torch.hub.load(str(repo_dir), "dinov3_vits16", source="local", weights=str(checkpoint))
+    # Import the backbone module directly instead of torch.hub.load(). The
+    # official hubconf eagerly imports unrelated segmentation/classification
+    # modules and therefore requires optional packages such as torchmetrics.
+    repo_path = str(Path(repo_dir).expanduser().resolve())
+    sys.path.insert(0, repo_path)
+    try:
+        from dinov3.hub.backbones import dinov3_vits16  # type: ignore[import-not-found]
+
+        model = dinov3_vits16(weights=str(Path(checkpoint).expanduser().resolve()), check_hash=True)
+    finally:
+        sys.path.remove(repo_path)
     validate_backbone_metadata(model)
     return freeze_backbone(model)
 
