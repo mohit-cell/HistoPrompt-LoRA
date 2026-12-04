@@ -22,7 +22,8 @@ STD = torch.tensor((0.229, 0.224, 0.225)).view(3, 1, 1)
 
 class SourceCropDataset(Dataset):
     def __init__(self, root: str | Path, *, limit: int, seed: int) -> None:
-        self.records = list(Camelyon17Metadata(root).ssl_records())[:limit]
+        records = list(Camelyon17Metadata(root).ssl_records())
+        self.records = records if limit <= 0 else records[:limit]
         self.config = MultiCropConfig()
         self.seed = seed
 
@@ -52,13 +53,14 @@ def main() -> None:
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--limit", type=int, default=128)
-    parser.add_argument("--steps", type=int, default=100, help="optimizer steps (microbatches are multiplied by accumulation)")
+    parser.add_argument("--steps", type=int, default=100, help="optimizer steps for smoke mode")
+    parser.add_argument("--epochs", type=int, default=0, help="full source-train epochs; overrides --steps when positive")
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--accumulation-steps", type=int, default=8)
     parser.add_argument("--output", default="output/ssl_smoke/checkpoints/latest.pt")
     args = parser.parse_args()
-    if args.limit <= 0 or args.steps <= 0 or args.batch_size <= 0:
-        raise ValueError("limit, steps, and batch-size must be positive")
+    if args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0:
+        raise ValueError("limit must be nonnegative; steps, epochs, and batch-size must be positive/nonnegative")
     device = torch.device(args.device)
     dataset = SourceCropDataset(args.dataset_root, limit=args.limit, seed=42)
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True, drop_last=True,
@@ -82,29 +84,38 @@ def main() -> None:
     teacher.eval(); student.train()
     # Frozen DINOv3 remains in evaluation mode; only prompt/head parameters train.
     student.backbone.eval()
-    iterator = iter(loader)
-    total_microsteps = args.steps * args.accumulation_steps
-    for microstep in range(1, total_microsteps + 1):
-        try:
-            views, hospitals = next(iterator)
-        except StopIteration:
-            iterator = iter(loader)
-            views, hospitals = next(iterator)
-        views = [view.to(device, non_blocking=True) for view in views]
-        hospitals = hospitals.to(device)
-        with torch.no_grad():
-            teacher_features = [teacher(views[index], hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for index in range(2)]
-        student_features = [student(view, hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for view in views]
-        loss = trainer.train_batch(student_features, teacher_features)
-        if microstep % args.accumulation_steps == 0:
-            optimizer_step = microstep // args.accumulation_steps
-            if optimizer_step % 10 == 0:
-                print(f"step: {optimizer_step} loss: {loss:.6f}")
-    trainer.flush()
+    epochs = args.epochs if args.epochs > 0 else 1
+    microsteps_per_epoch = (len(loader) if args.epochs > 0 else args.steps * args.accumulation_steps)
+    total_optimizer_steps = 0
+    for epoch in range(1, epochs + 1):
+        iterator = iter(loader)
+        for microstep in range(1, microsteps_per_epoch + 1):
+            try:
+                views, hospitals = next(iterator)
+            except StopIteration:
+                iterator = iter(loader)
+                views, hospitals = next(iterator)
+            views = [view.to(device, non_blocking=True) for view in views]
+            hospitals = hospitals.to(device)
+            with torch.no_grad():
+                teacher_features = [teacher(views[index], hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for index in range(2)]
+            student_features = [student(view, hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for view in views]
+            loss = trainer.train_batch(student_features, teacher_features)
+            if microstep % args.accumulation_steps == 0:
+                total_optimizer_steps += 1
+                if total_optimizer_steps % 10 == 0:
+                    print(f"epoch: {epoch} step: {total_optimizer_steps} loss: {loss:.6f}")
+        trainer.flush()
+        if args.epochs > 0:
+            output_path = Path(args.output).expanduser()
+            epoch_path = output_path.with_name(f"epoch_{epoch:03d}.pt")
+            save_checkpoint(epoch_path, student=student, teacher=teacher, loss=trainer.dino_loss,
+                            optimizer=optimizer, epoch=epoch, step=total_optimizer_steps,
+                            config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs})
     save_checkpoint(args.output, student=student, teacher=teacher, loss=trainer.dino_loss,
-                    optimizer=optimizer, epoch=0, step=args.steps,
-                    config={"split": "source_train", "prompt_mode": "shared_and_hospital", "steps": args.steps})
-    print(f"completed source-train SSL smoke: {args.steps} steps")
+                    optimizer=optimizer, epoch=epochs, step=total_optimizer_steps,
+                    config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs, "steps": args.steps})
+    print(f"completed source-train SSL run: {epochs} epoch(s), {total_optimizer_steps} optimizer steps")
     print(f"checkpoint: {Path(args.output).expanduser()}")
 
 
