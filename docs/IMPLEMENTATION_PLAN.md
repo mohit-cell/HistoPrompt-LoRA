@@ -6,7 +6,7 @@
 
 **Implementation status:** Phase 3 adapter, audit, and deterministic multi-crop policy implemented; awaiting real-data review before Phase 4
 
-**Scope:** One prompt-only self-supervised training configuration using a fully frozen DINOv3 ViT-S/16 backbone. LoRA remains a separate workstream owned by Mohit and must integrate through shared interfaces.
+**Scope:** One prompt-only self-supervised training configuration using a fully frozen DINOv3 ViT-S/16 backbone.
 
 ## 1. Purpose and governing decisions
 
@@ -463,18 +463,6 @@ docs/
 
 This is a target layout, not permission to create all files at once. Introduce each file only when its approved phase needs it.
 
-The prompt and LoRA workstreams must share:
-
-- Dataset and batch contracts.
-- Backbone metadata and block-selection API.
-- Representation output contract.
-- Parameter-freezing and optimizer-group inspection.
-- Checkpoint metadata and configuration schema.
-- Feature extraction, probe, and metric code.
-- Explicit enable/disable modes.
-
-Do not edit Mohit's active LoRA internals without coordination. Prompt-only behavior must work independently.
-
 ## 13. Step-by-step implementation phases
 
 ### Phase 0 - Final design reconciliation
@@ -483,7 +471,6 @@ Do not edit Mohit's active LoRA internals without coordination. Prompt-only beha
 
 - Review this plan and resolve Section 14.
 - Update `docs/DESIGN.md` to remove the obsolete trainable-final-block and E1/E2/E3 prompt sequence.
-- Confirm repository ownership and shared interfaces with the LoRA workstream.
 
 **Gate**
 
@@ -682,10 +669,6 @@ Do not edit Mohit's active LoRA internals without coordination. Prompt-only beha
 **Gate**
 
 - Every reported number traces to a split fingerprint, resolved configuration, checkpoint hash, prompt source, feature cache key, and code commit.
-
-### Phase 11 - Optional LoRA integration handoff
-
-This phase begins only after the prompt-only and LoRA-only workstreams independently pass their contracts and both owners approve integration. It is not part of the single prompt-only training run.
 
 ## 14. Final review items before Phase 1
 
