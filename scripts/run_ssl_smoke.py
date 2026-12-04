@@ -142,9 +142,15 @@ def main() -> None:
     epochs = args.epochs if args.epochs > 0 else 1
     microsteps_per_epoch = (len(loader) if args.epochs > 0 else args.steps * args.accumulation_steps)
     if resume_microstep >= microsteps_per_epoch:
-        start_epoch += 1
+        # The checkpoint is an epoch-boundary state; continue with the next epoch.
+        first_epoch = start_epoch + 1
         resume_microstep = 0
-    first_epoch = start_epoch if resume_microstep else start_epoch + 1
+    elif resume_microstep:
+        # Resume inside the saved epoch after skipping consumed batches.
+        first_epoch = start_epoch
+    else:
+        # Legacy/epoch-boundary checkpoints without a microstep marker.
+        first_epoch = start_epoch + 1
     for epoch in range(first_epoch, epochs + 1):
         sampler.set_epoch(epoch)
         iterator = iter(loader)
