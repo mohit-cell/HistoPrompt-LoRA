@@ -52,7 +52,7 @@ def main() -> None:
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--limit", type=int, default=128)
-    parser.add_argument("--steps", type=int, default=100)
+    parser.add_argument("--steps", type=int, default=100, help="optimizer steps (microbatches are multiplied by accumulation)")
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--accumulation-steps", type=int, default=8)
     parser.add_argument("--output", default="output/ssl_smoke/checkpoints/latest.pt")
@@ -83,7 +83,8 @@ def main() -> None:
     # Frozen DINOv3 remains in evaluation mode; only prompt/head parameters train.
     student.backbone.eval()
     iterator = iter(loader)
-    for step in range(1, args.steps + 1):
+    total_microsteps = args.steps * args.accumulation_steps
+    for microstep in range(1, total_microsteps + 1):
         try:
             views, hospitals = next(iterator)
         except StopIteration:
@@ -95,8 +96,10 @@ def main() -> None:
             teacher_features = [teacher(views[index], hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for index in range(2)]
         student_features = [student(view, hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for view in views]
         loss = trainer.train_batch(student_features, teacher_features)
-        if step % 10 == 0:
-            print(f"step: {step} loss: {loss:.6f}")
+        if microstep % args.accumulation_steps == 0:
+            optimizer_step = microstep // args.accumulation_steps
+            if optimizer_step % 10 == 0:
+                print(f"step: {optimizer_step} loss: {loss:.6f}")
     trainer.flush()
     save_checkpoint(args.output, student=student, teacher=teacher, loss=trainer.dino_loss,
                     optimizer=optimizer, epoch=0, step=args.steps,
