@@ -46,8 +46,11 @@ class PromptedDINOv3(nn.Module):
     ) -> dict[str, Any]:
         tokens, (height, width) = self.backbone.prepare_tokens_with_masks(images)
         rope = self.backbone.rope_embed(H=height, W=width) if self.backbone.rope_embed is not None else None
-        for block in self.backbone.blocks[: self.insertion_block]:
-            tokens = block(tokens, rope)
+        # The prefix is permanently frozen; avoid autograd bookkeeping while
+        # retaining a grad-enabled path from the inserted prompts onward.
+        with torch.no_grad():
+            for block in self.backbone.blocks[: self.insertion_block]:
+                tokens = block(tokens, rope)
         prompts = self.prompt_bank(
             hospital_ids,
             mode=mode,

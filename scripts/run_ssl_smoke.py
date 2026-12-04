@@ -93,11 +93,14 @@ def main() -> None:
         torch.cuda.set_device(device)
     else:
         device = torch.device(args.device)
+    if device.type == "cuda":
+        torch.set_float32_matmul_precision("high")
     dataset = SourceCropDataset(args.dataset_root, limit=args.limit, seed=42)
     sampler = DistributedSampler(dataset, shuffle=True) if distributed else None
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=sampler is None, sampler=sampler, drop_last=True,
                         collate_fn=collate, num_workers=args.workers,
-                        persistent_workers=args.workers > 0)
+                        persistent_workers=args.workers > 0, pin_memory=device.type == "cuda",
+                        prefetch_factor=2 if args.workers > 0 else None)
     backbone_student = load_dinov3_vits16(args.repo, args.checkpoint)
     backbone_teacher = load_dinov3_vits16(args.repo, args.checkpoint)
     prompt_student = DomainPromptBank(source_hospitals=(0, 3, 4))
@@ -147,7 +150,7 @@ def main() -> None:
             hospitals = hospitals.to(device)
             use_amp = args.amp and device.type == "cuda"
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
-                with torch.no_grad():
+                with torch.inference_mode():
                     teacher_features = encode_views(teacher, views[:2], hospitals, device=device,
                                                     chunk_size=min(args.view_chunk_size, 2), mode="shared_and_hospital")
                 student_features = encode_views(student_ddp, views, hospitals, device=device,
