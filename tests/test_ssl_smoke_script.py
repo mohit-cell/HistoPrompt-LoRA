@@ -14,6 +14,7 @@ class SSLRealDataSmokeTests(unittest.TestCase):
         self.assertIn("view-chunk-size", source)
         self.assertIn("checkpoint-interval", source)
         self.assertIn("resume_microstep", source)
+        self.assertIn("dataset.seed = 42 + epoch", source)
 
 
 if __name__ == "__main__":

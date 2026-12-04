@@ -103,7 +103,7 @@ def main() -> None:
     sampler = DistributedSampler(dataset, num_replicas=world_size, rank=rank, shuffle=True)
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, sampler=sampler, drop_last=True,
                         collate_fn=collate, num_workers=args.workers,
-                        persistent_workers=args.workers > 0, pin_memory=device.type == "cuda",
+                        persistent_workers=False, pin_memory=device.type == "cuda",
                         prefetch_factor=2 if args.workers > 0 else None)
     backbone_student = load_dinov3_vits16(args.repo, args.checkpoint)
     backbone_teacher = load_dinov3_vits16(args.repo, args.checkpoint)
@@ -162,6 +162,9 @@ def main() -> None:
         first_epoch = start_epoch + 1
     for epoch in range(first_epoch, epochs + 1):
         sampler.set_epoch(epoch)
+        # Keep augmentations reproducible but change them between epochs. With
+        # non-persistent workers, each new iterator receives this seed value.
+        dataset.seed = 42 + epoch
         iterator = iter(loader)
         skip_microsteps = resume_microstep if epoch == start_epoch else 0
         for _ in range(skip_microsteps):

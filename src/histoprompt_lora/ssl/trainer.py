@@ -61,6 +61,15 @@ class DINOTrainer:
 
     def optimizer_step(self) -> None:
         torch = __import__("torch")
+        finite_gradients = True
+        if self.scaler is not None:
+            self.scaler.unscale_(self.optimizer)
+            finite_gradients = all(
+                torch.isfinite(parameter.grad).all().item()
+                for group in self.optimizer.param_groups
+                for parameter in group["params"]
+                if parameter.grad is not None
+            )
         if self.clip_grad_norm is not None:
             parameters = [
                 parameter
@@ -69,8 +78,6 @@ class DINOTrainer:
                 if parameter.grad is not None
             ]
             if parameters:
-                if self.scaler is not None:
-                    self.scaler.unscale_(self.optimizer)
                 torch.nn.utils.clip_grad_norm_(parameters, self.clip_grad_norm)
         if self.scaler is not None:
             self.scaler.step(self.optimizer)
@@ -78,9 +85,12 @@ class DINOTrainer:
         else:
             self.optimizer.step()
         self.optimizer.zero_grad(set_to_none=True)
-        ema_update(self.teacher_head, self.student_head, self.ema_momentum)
-        if self.student_prompt is not None:
-            ema_update(self.teacher_prompt, self.student_prompt, self.ema_momentum)
+        # If AMP skipped an overflowed step, keep teacher/student EMA states in
+        # sync with the unchanged student rather than advancing the teacher.
+        if finite_gradients:
+            ema_update(self.teacher_head, self.student_head, self.ema_momentum)
+            if self.student_prompt is not None:
+                ema_update(self.teacher_prompt, self.student_prompt, self.ema_momentum)
         self._pending_steps = 0
 
     def flush(self) -> None:
