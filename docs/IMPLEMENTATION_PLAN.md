@@ -378,6 +378,34 @@ Do not commit datasets, pretrained weights, checkpoints, credentials, caches, re
 
 Resume tests must prove that the next optimizer step matches an uninterrupted deterministic run within the selected numerical tolerance.
 
+### 10.1 Local checkpoint-save policy
+
+Checkpoints must be written to the configured run-local checkpoint directory on
+the training host during the run, rather than kept only in memory or written
+only at the end. The default layout is:
+
+```text
+<output_root>/<run_name>/checkpoints/
+  latest.pt
+  epoch-0001-step-00001000.pt
+  best-validation.pt        # only when a validation criterion is defined
+```
+
+- Save a resumable checkpoint at the end of every epoch and at a configurable
+  step interval (default: every 1,000 optimizer steps).
+- Write to a temporary file, flush it, and atomically rename it to avoid a
+  partially written checkpoint after interruption.
+- Keep `latest.pt` plus the most recent configurable number of epoch/step
+  checkpoints (default retention: 3); never delete the only resumable copy.
+- Save the final student and EMA teacher states separately after successful
+  completion, and verify that each saved file can be loaded before reporting
+  the run as complete.
+- The checkpoint directory must be outside Git and must be included in the run
+  manifest, including its host path, file sizes, SHA-256 hashes, and save time.
+- If the training host uses ephemeral storage, copy completed checkpoints to an
+  approved persistent CVLab/NFS location after each successful save. Copying to
+  a personal workstation is an optional backup, not the only recovery copy.
+
 ## 11. Post-SSL representation and linear probe
 
 ### 11.1 Prompt-state export
