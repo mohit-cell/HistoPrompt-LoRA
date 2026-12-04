@@ -57,14 +57,16 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=0, help="full source-train epochs; overrides --steps when positive")
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--accumulation-steps", type=int, default=8)
+    parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--output", default="output/ssl_smoke/checkpoints/latest.pt")
     args = parser.parse_args()
-    if args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0:
-        raise ValueError("limit must be nonnegative; steps, epochs, and batch-size must be positive/nonnegative")
+    if args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0 or args.workers < 0:
+        raise ValueError("limit/workers must be nonnegative; steps/epochs/batch-size must be positive/nonnegative")
     device = torch.device(args.device)
     dataset = SourceCropDataset(args.dataset_root, limit=args.limit, seed=42)
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True, drop_last=True,
-                        collate_fn=collate, num_workers=0)
+                        collate_fn=collate, num_workers=args.workers,
+                        persistent_workers=args.workers > 0)
     backbone_student = load_dinov3_vits16(args.repo, args.checkpoint)
     backbone_teacher = load_dinov3_vits16(args.repo, args.checkpoint)
     prompt_student = DomainPromptBank(source_hospitals=(0, 3, 4))
