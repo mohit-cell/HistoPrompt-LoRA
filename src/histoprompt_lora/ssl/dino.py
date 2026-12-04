@@ -76,5 +76,8 @@ class DINOLoss(nn.Module):
                 pair_count += 1
         with torch.no_grad():
             batch_center = torch.cat(teacher_logits, dim=0).mean(dim=0, keepdim=True)
+            if torch.distributed.is_available() and torch.distributed.is_initialized():
+                torch.distributed.all_reduce(batch_center)
+                batch_center.div_(torch.distributed.get_world_size())
             self.center.mul_(self.center_momentum).add_(batch_center, alpha=1 - self.center_momentum)
         return total / pair_count

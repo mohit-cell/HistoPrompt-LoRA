@@ -17,7 +17,12 @@ def ema_update(teacher: Any, student: Any, momentum: float) -> None:
     student_parameters = dict(student.named_parameters())
     with torch.no_grad():
         for name, teacher_parameter in teacher.named_parameters():
-            teacher_parameter.mul_(momentum).add_(student_parameters[name], alpha=1 - momentum)
+            source = student_parameters.get(name)
+            if source is None:
+                source = student_parameters.get(f"module.{name}")
+            if source is None:
+                raise KeyError(f"student is missing EMA parameter {name}")
+            teacher_parameter.mul_(momentum).add_(source, alpha=1 - momentum)
         student_buffers = dict(student.named_buffers())
         for name, teacher_buffer in teacher.named_buffers():
             if name in student_buffers:

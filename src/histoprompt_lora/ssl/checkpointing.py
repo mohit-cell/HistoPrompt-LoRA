@@ -19,7 +19,8 @@ def _sha256(path: Path) -> str:
 
 
 def save_checkpoint(path: str | Path, *, student: Any, teacher: Any, loss: Any,
-                    optimizer: Any, epoch: int, step: int, config: dict[str, Any] | None = None) -> dict[str, Any]:
+                    optimizer: Any, epoch: int, step: int, config: dict[str, Any] | None = None,
+                    student_head: Any | None = None, teacher_head: Any | None = None) -> dict[str, Any]:
     """Save all state needed to resume, using a same-directory atomic rename."""
     try:
         import torch
@@ -30,6 +31,8 @@ def save_checkpoint(path: str | Path, *, student: Any, teacher: Any, loss: Any,
     payload = {
         "student": student.state_dict(), "teacher": teacher.state_dict(),
         "loss": loss.state_dict(), "optimizer": optimizer.state_dict(),
+        "student_head": student_head.state_dict() if student_head is not None else None,
+        "teacher_head": teacher_head.state_dict() if teacher_head is not None else None,
         "epoch": int(epoch), "step": int(step), "config": config or {},
         "rng_python": random.getstate(), "rng_torch": torch.get_rng_state(),
         "rng_cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
@@ -45,7 +48,8 @@ def save_checkpoint(path: str | Path, *, student: Any, teacher: Any, loss: Any,
     return {"path": str(target), "sha256": _sha256(target), "epoch": int(epoch), "step": int(step)}
 
 
-def load_checkpoint(path: str | Path, *, student: Any, teacher: Any, loss: Any, optimizer: Any) -> dict[str, Any]:
+def load_checkpoint(path: str | Path, *, student: Any, teacher: Any, loss: Any, optimizer: Any,
+                    student_head: Any | None = None, teacher_head: Any | None = None) -> dict[str, Any]:
     try:
         import torch
     except ImportError as exc:  # pragma: no cover
@@ -54,6 +58,10 @@ def load_checkpoint(path: str | Path, *, student: Any, teacher: Any, loss: Any, 
     student.load_state_dict(payload["student"])
     teacher.load_state_dict(payload["teacher"])
     loss.load_state_dict(payload["loss"])
+    if student_head is not None and payload.get("student_head") is not None:
+        student_head.load_state_dict(payload["student_head"])
+    if teacher_head is not None and payload.get("teacher_head") is not None:
+        teacher_head.load_state_dict(payload["teacher_head"])
     optimizer.load_state_dict(payload["optimizer"])
     random.setstate(payload["rng_python"])
     torch.set_rng_state(payload["rng_torch"])

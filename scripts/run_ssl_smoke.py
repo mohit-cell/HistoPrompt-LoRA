@@ -6,7 +6,9 @@ import argparse
 from pathlib import Path
 
 import torch
+from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data import DataLoader, Dataset
+from torch.utils.data.distributed import DistributedSampler
 from torchvision.transforms.functional import pil_to_tensor
 
 from histoprompt_lora.data.camelyon17 import Camelyon17Metadata
@@ -59,12 +61,23 @@ def main() -> None:
     parser.add_argument("--accumulation-steps", type=int, default=8)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--output", default="output/ssl_smoke/checkpoints/latest.pt")
+    parser.add_argument("--resume", default="")
     args = parser.parse_args()
     if args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0 or args.workers < 0:
         raise ValueError("limit/workers must be nonnegative; steps/epochs/batch-size must be positive/nonnegative")
-    device = torch.device(args.device)
+    distributed = "LOCAL_RANK" in __import__("os").environ
+    rank = int(__import__("os").environ.get("RANK", "0"))
+    local_rank = int(__import__("os").environ.get("LOCAL_RANK", "0"))
+    world_size = int(__import__("os").environ.get("WORLD_SIZE", "1"))
+    if distributed:
+        torch.distributed.init_process_group(backend="nccl")
+        device = torch.device("cuda", local_rank)
+        torch.cuda.set_device(device)
+    else:
+        device = torch.device(args.device)
     dataset = SourceCropDataset(args.dataset_root, limit=args.limit, seed=42)
-    loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True, drop_last=True,
+    sampler = DistributedSampler(dataset, shuffle=True) if distributed else None
+    loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=sampler is None, sampler=sampler, drop_last=True,
                         collate_fn=collate, num_workers=args.workers,
                         persistent_workers=args.workers > 0)
     backbone_student = load_dinov3_vits16(args.repo, args.checkpoint)
@@ -79,17 +92,27 @@ def main() -> None:
     student_head = DINOHead().to(device)
     teacher_head = DINOHead().to(device)
     teacher_head.load_state_dict(student_head.state_dict())
-    optimizer = torch.optim.AdamW(list(student.prompt_bank.parameters()) + list(student_head.parameters()), lr=1e-3)
-    trainer = DINOTrainer(student_head=student_head, teacher_head=teacher_head,
+    student_ddp = DistributedDataParallel(student, device_ids=[local_rank]) if distributed else student
+    student_head_ddp = DistributedDataParallel(student_head, device_ids=[local_rank]) if distributed else student_head
+    optimizer = torch.optim.AdamW(list(student.prompt_bank.parameters()) + list(student_head_ddp.parameters()), lr=1e-3)
+    trainer = DINOTrainer(student_head=student_head_ddp, teacher_head=teacher_head,
                           dino_loss=DINOLoss(), optimizer=optimizer,
                           accumulation_steps=args.accumulation_steps)
-    teacher.eval(); student.train()
+    teacher.eval(); student_ddp.train()
     # Frozen DINOv3 remains in evaluation mode; only prompt/head parameters train.
     student.backbone.eval()
+    start_epoch = 0
+    if args.resume:
+        from histoprompt_lora.ssl import load_checkpoint
+        load_checkpoint(args.resume, student=student, teacher=teacher, loss=trainer.dino_loss, optimizer=optimizer,
+                        student_head=student_head, teacher_head=teacher_head)
+        start_epoch = 1
     epochs = args.epochs if args.epochs > 0 else 1
     microsteps_per_epoch = (len(loader) if args.epochs > 0 else args.steps * args.accumulation_steps)
     total_optimizer_steps = 0
-    for epoch in range(1, epochs + 1):
+    for epoch in range(start_epoch + 1, epochs + 1):
+        if sampler is not None:
+            sampler.set_epoch(epoch)
         iterator = iter(loader)
         for microstep in range(1, microsteps_per_epoch + 1):
             try:
@@ -101,7 +124,7 @@ def main() -> None:
             hospitals = hospitals.to(device)
             with torch.no_grad():
                 teacher_features = [teacher(views[index], hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for index in range(2)]
-            student_features = [student(view, hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for view in views]
+            student_features = [student_ddp(view, hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for view in views]
             loss = trainer.train_batch(student_features, teacher_features)
             if microstep % args.accumulation_steps == 0:
                 total_optimizer_steps += 1
@@ -111,17 +134,22 @@ def main() -> None:
         trainer.flush()
         if partial_accumulation:
             total_optimizer_steps += 1
-        if args.epochs > 0:
+        if args.epochs > 0 and rank == 0:
             output_path = Path(args.output).expanduser()
             epoch_path = output_path.with_name(f"epoch_{epoch:03d}.pt")
             save_checkpoint(epoch_path, student=student, teacher=teacher, loss=trainer.dino_loss,
-                            optimizer=optimizer, epoch=epoch, step=total_optimizer_steps,
+                            optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
+                            epoch=epoch, step=total_optimizer_steps,
                             config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs})
-    save_checkpoint(args.output, student=student, teacher=teacher, loss=trainer.dino_loss,
-                    optimizer=optimizer, epoch=epochs, step=total_optimizer_steps,
-                    config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs, "steps": args.steps})
-    print(f"completed source-train SSL run: {epochs} epoch(s), {total_optimizer_steps} optimizer steps")
-    print(f"checkpoint: {Path(args.output).expanduser()}")
+    if rank == 0:
+        save_checkpoint(args.output, student=student, teacher=teacher, loss=trainer.dino_loss,
+                        optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
+                        epoch=epochs, step=total_optimizer_steps,
+                        config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs, "steps": args.steps, "world_size": world_size})
+        print(f"completed source-train SSL run: {epochs} epoch(s), {total_optimizer_steps} optimizer steps")
+        print(f"checkpoint: {Path(args.output).expanduser()}")
+    if distributed:
+        torch.distributed.destroy_process_group()
 
 
 if __name__ == "__main__":
