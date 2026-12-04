@@ -1,0 +1,17 @@
+import ast
+from pathlib import Path
+import unittest
+
+
+class SSLRealDataSmokeTests(unittest.TestCase):
+    def test_script_is_valid_python(self) -> None:
+        ast.parse((Path(__file__).parents[1] / "scripts/run_ssl_smoke.py").read_text(encoding="utf-8"))
+
+    def test_script_mentions_source_train_and_label_isolation(self) -> None:
+        source = (Path(__file__).parents[1] / "scripts/run_ssl_smoke.py").read_text(encoding="utf-8")
+        self.assertIn('"split": "source_train"', source)
+        self.assertIn("Tumor labels are intentionally not returned", source)
+
+
+if __name__ == "__main__":
+    unittest.main()
