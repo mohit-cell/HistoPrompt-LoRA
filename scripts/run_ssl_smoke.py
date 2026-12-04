@@ -107,7 +107,10 @@ def main() -> None:
                 total_optimizer_steps += 1
                 if total_optimizer_steps % 10 == 0:
                     print(f"epoch: {epoch} step: {total_optimizer_steps} loss: {loss:.6f}")
+        partial_accumulation = microsteps_per_epoch % args.accumulation_steps != 0
         trainer.flush()
+        if partial_accumulation:
+            total_optimizer_steps += 1
         if args.epochs > 0:
             output_path = Path(args.output).expanduser()
             epoch_path = output_path.with_name(f"epoch_{epoch:03d}.pt")
