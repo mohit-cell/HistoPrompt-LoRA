@@ -139,6 +139,7 @@ def main() -> None:
     total_optimizer_steps = 0
     resume_microstep = 0
     started = time.perf_counter()
+    processed_microsteps = 0
     if args.resume:
         from histoprompt_lora.ssl import load_checkpoint
         state = load_checkpoint(args.resume, student=student, teacher=teacher, loss=trainer.dino_loss, optimizer=optimizer,
@@ -178,6 +179,7 @@ def main() -> None:
                 views, hospitals = next(iterator)
             views = [view.to(device, non_blocking=True) for view in views]
             hospitals = hospitals.to(device)
+            processed_microsteps += 1
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp_enabled):
                 with torch.inference_mode():
                     teacher_features = encode_views(teacher, views[:2], hospitals, device=device,
@@ -190,7 +192,7 @@ def main() -> None:
                 if total_optimizer_steps % 10 == 0:
                     elapsed = time.perf_counter() - started
                     print(f"epoch: {epoch} step: {total_optimizer_steps} loss: {loss:.6f} "
-                          f"microsteps/s: {microstep / max(elapsed, 1e-6):.3f}")
+                          f"microsteps/s: {processed_microsteps / max(elapsed, 1e-6):.3f}")
                 if total_optimizer_steps % args.checkpoint_interval == 0 and rank == 0:
                     save_checkpoint(args.output, student=student, teacher=teacher, loss=trainer.dino_loss,
                                     optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
