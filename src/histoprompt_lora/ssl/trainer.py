@@ -45,6 +45,8 @@ class DINOTrainer:
         with __import__("torch").no_grad():
             teacher_logits = [self.teacher_head(features) for features in teacher_features]
         loss = self.dino_loss(student_logits, teacher_logits)
+        if not __import__("torch").isfinite(loss).item():
+            raise FloatingPointError("DINO loss became non-finite")
         (loss / self.accumulation_steps).backward()
         self._pending_steps += 1
         if self._pending_steps >= self.accumulation_steps:
@@ -54,7 +56,14 @@ class DINOTrainer:
     def optimizer_step(self) -> None:
         torch = __import__("torch")
         if self.clip_grad_norm is not None:
-            torch.nn.utils.clip_grad_norm_(self.student_head.parameters(), self.clip_grad_norm)
+            parameters = [
+                parameter
+                for group in self.optimizer.param_groups
+                for parameter in group["params"]
+                if parameter.grad is not None
+            ]
+            if parameters:
+                torch.nn.utils.clip_grad_norm_(parameters, self.clip_grad_norm)
         self.optimizer.step()
         self.optimizer.zero_grad(set_to_none=True)
         ema_update(self.teacher_head, self.student_head, self.ema_momentum)

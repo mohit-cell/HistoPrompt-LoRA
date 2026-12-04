@@ -15,6 +15,7 @@ class SSLTrainerTests(unittest.TestCase):
         self.assertIn("accumulation_steps", source)
         self.assertIn("student_prompt", source)
         self.assertIn("teacher_prompt", source)
+        self.assertIn("self.optimizer.param_groups", source)
         self.assertIn("rng_cuda", checkpoint)
         self.assertIn("missing required student_head", checkpoint)
 

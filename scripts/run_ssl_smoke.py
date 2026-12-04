@@ -116,9 +116,16 @@ def main() -> None:
     student_head = DINOHead().to(device)
     teacher_head = DINOHead().to(device)
     teacher_head.load_state_dict(student_head.state_dict())
+    if any(parameter.requires_grad for parameter in student.backbone.parameters()):
+        raise RuntimeError("frozen student backbone unexpectedly has trainable parameters")
+    if any(parameter.requires_grad for parameter in teacher.parameters()):
+        raise RuntimeError("teacher unexpectedly has trainable parameters")
     student_ddp = DistributedDataParallel(student, device_ids=[local_rank]) if distributed else student
     student_head_ddp = DistributedDataParallel(student_head, device_ids=[local_rank]) if distributed else student_head
     optimizer = torch.optim.AdamW(list(student.prompt_bank.parameters()) + list(student_head_ddp.parameters()), lr=1e-3)
+    optimizer_parameter_ids = {id(parameter) for group in optimizer.param_groups for parameter in group["params"]}
+    if any(id(parameter) in optimizer_parameter_ids for parameter in student.backbone.parameters()):
+        raise RuntimeError("frozen backbone parameter entered the optimizer")
     trainer = DINOTrainer(student_head=student_head_ddp, teacher_head=teacher_head,
                           dino_loss=DINOLoss(), optimizer=optimizer,
                           accumulation_steps=args.accumulation_steps,
