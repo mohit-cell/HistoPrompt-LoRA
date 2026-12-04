@@ -80,9 +80,12 @@ def main() -> None:
                         help="use CUDA float16 autocast for the forward/loss path")
     parser.add_argument("--output", default="output/ssl_smoke/checkpoints/latest.pt")
     parser.add_argument("--resume", default="")
+    parser.add_argument("--checkpoint-interval", type=int, default=1000,
+                        help="save latest.pt every N optimizer steps")
     args = parser.parse_args()
-    if args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0 or args.workers < 0 or args.view_chunk_size <= 0:
-        raise ValueError("limit/workers must be nonnegative; steps/epochs/batch-size/chunk-size must be positive/nonnegative")
+    if (args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0
+            or args.workers < 0 or args.view_chunk_size <= 0 or args.checkpoint_interval <= 0):
+        raise ValueError("limit/workers must be nonnegative; steps/epochs/batch/chunk/checkpoint interval must be positive/nonnegative")
     distributed = "LOCAL_RANK" in __import__("os").environ
     rank = int(__import__("os").environ.get("RANK", "0"))
     local_rank = int(__import__("os").environ.get("LOCAL_RANK", "0"))
@@ -96,8 +99,8 @@ def main() -> None:
     if device.type == "cuda":
         torch.set_float32_matmul_precision("high")
     dataset = SourceCropDataset(args.dataset_root, limit=args.limit, seed=42)
-    sampler = DistributedSampler(dataset, shuffle=True) if distributed else None
-    loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=sampler is None, sampler=sampler, drop_last=True,
+    sampler = DistributedSampler(dataset, num_replicas=world_size, rank=rank, shuffle=True)
+    loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, sampler=sampler, drop_last=True,
                         collate_fn=collate, num_workers=args.workers,
                         persistent_workers=args.workers > 0, pin_memory=device.type == "cuda",
                         prefetch_factor=2 if args.workers > 0 else None)
@@ -125,6 +128,7 @@ def main() -> None:
     student.backbone.eval()
     start_epoch = 0
     total_optimizer_steps = 0
+    resume_microstep = 0
     started = time.perf_counter()
     if args.resume:
         from histoprompt_lora.ssl import load_checkpoint
@@ -132,15 +136,23 @@ def main() -> None:
                                 student_head=student_head, teacher_head=teacher_head)
         start_epoch = state["epoch"]
         total_optimizer_steps = state["step"]
+        resume_microstep = int(state["config"].get("microstep", 0))
         if args.epochs <= start_epoch:
             raise ValueError(f"resume checkpoint is at epoch {start_epoch}; --epochs must be greater")
     epochs = args.epochs if args.epochs > 0 else 1
     microsteps_per_epoch = (len(loader) if args.epochs > 0 else args.steps * args.accumulation_steps)
-    for epoch in range(start_epoch + 1, epochs + 1):
-        if sampler is not None:
-            sampler.set_epoch(epoch)
+    if resume_microstep >= microsteps_per_epoch:
+        start_epoch += 1
+        resume_microstep = 0
+    first_epoch = start_epoch if resume_microstep else start_epoch + 1
+    for epoch in range(first_epoch, epochs + 1):
+        sampler.set_epoch(epoch)
         iterator = iter(loader)
-        for microstep in range(1, microsteps_per_epoch + 1):
+        skip_microsteps = resume_microstep if epoch == start_epoch else 0
+        for _ in range(skip_microsteps):
+            next(iterator)
+        resume_microstep = 0
+        for microstep in range(skip_microsteps + 1, microsteps_per_epoch + 1):
             try:
                 views, hospitals = next(iterator)
             except StopIteration:
@@ -162,6 +174,15 @@ def main() -> None:
                     elapsed = time.perf_counter() - started
                     print(f"epoch: {epoch} step: {total_optimizer_steps} loss: {loss:.6f} "
                           f"microsteps/s: {microstep / max(elapsed, 1e-6):.3f}")
+                if total_optimizer_steps % args.checkpoint_interval == 0 and rank == 0:
+                    save_checkpoint(args.output, student=student, teacher=teacher, loss=trainer.dino_loss,
+                                    optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
+                                    epoch=epoch, step=total_optimizer_steps,
+                                    config={"split": "source_train", "prompt_mode": "shared_and_hospital",
+                                            "epochs": args.epochs, "microstep": microstep,
+                                            "world_size": world_size})
+        if distributed and torch.distributed.is_initialized():
+            torch.distributed.barrier()
         partial_accumulation = microsteps_per_epoch % args.accumulation_steps != 0
         trainer.flush()
         if partial_accumulation:
@@ -172,12 +193,14 @@ def main() -> None:
             save_checkpoint(epoch_path, student=student, teacher=teacher, loss=trainer.dino_loss,
                             optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
                             epoch=epoch, step=total_optimizer_steps,
-                            config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs})
+                            config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs,
+                                    "microstep": microsteps_per_epoch, "world_size": world_size})
     if rank == 0:
         save_checkpoint(args.output, student=student, teacher=teacher, loss=trainer.dino_loss,
                         optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
                         epoch=epochs, step=total_optimizer_steps,
-                        config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs, "steps": args.steps, "world_size": world_size})
+                        config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs,
+                                "steps": args.steps, "microstep": microsteps_per_epoch, "world_size": world_size})
         print(f"completed source-train SSL run: {epochs} epoch(s), {total_optimizer_steps} optimizer steps")
         print(f"checkpoint: {Path(args.output).expanduser()}")
     if distributed:

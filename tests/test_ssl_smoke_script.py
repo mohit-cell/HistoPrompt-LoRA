@@ -12,6 +12,8 @@ class SSLRealDataSmokeTests(unittest.TestCase):
         self.assertIn('"split": "source_train"', source)
         self.assertIn("Tumor labels are intentionally not returned", source)
         self.assertIn("view-chunk-size", source)
+        self.assertIn("checkpoint-interval", source)
+        self.assertIn("resume_microstep", source)
 
 
 if __name__ == "__main__":
