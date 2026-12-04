@@ -12,12 +12,16 @@ class DINOTrainer:
 
     def __init__(self, *, student_head: Any, teacher_head: Any, dino_loss: Any,
                  optimizer: Any, ema_momentum: float = 0.996,
-                 accumulation_steps: int = 1, clip_grad_norm: float | None = 3.0) -> None:
+                 accumulation_steps: int = 1, clip_grad_norm: float | None = 3.0,
+                 student_prompt: Any | None = None, teacher_prompt: Any | None = None) -> None:
         if accumulation_steps <= 0:
             raise ValueError("accumulation_steps must be positive")
         if not 0 <= ema_momentum <= 1:
             raise ValueError("ema_momentum must be in [0, 1]")
         self.student_head, self.teacher_head = student_head, teacher_head
+        self.student_prompt, self.teacher_prompt = student_prompt, teacher_prompt
+        if (student_prompt is None) != (teacher_prompt is None):
+            raise ValueError("student_prompt and teacher_prompt must be provided together")
         self.dino_loss, self.optimizer = dino_loss, optimizer
         self.ema_momentum = ema_momentum
         self.accumulation_steps = accumulation_steps
@@ -54,6 +58,8 @@ class DINOTrainer:
         self.optimizer.step()
         self.optimizer.zero_grad(set_to_none=True)
         ema_update(self.teacher_head, self.student_head, self.ema_momentum)
+        if self.student_prompt is not None:
+            ema_update(self.teacher_prompt, self.student_prompt, self.ema_momentum)
         self._pending_steps = 0
 
     def flush(self) -> None:

@@ -29,6 +29,7 @@ def save_checkpoint(path: str | Path, *, student: Any, teacher: Any, loss: Any,
     target = Path(path).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
+        "format_version": 2,
         "student": student.state_dict(), "teacher": teacher.state_dict(),
         "loss": loss.state_dict(), "optimizer": optimizer.state_dict(),
         "student_head": student_head.state_dict() if student_head is not None else None,
@@ -58,11 +59,22 @@ def load_checkpoint(path: str | Path, *, student: Any, teacher: Any, loss: Any, 
     student.load_state_dict(payload["student"])
     teacher.load_state_dict(payload["teacher"])
     loss.load_state_dict(payload["loss"])
-    if student_head is not None and payload.get("student_head") is not None:
+    if student_head is not None:
+        if payload.get("student_head") is None:
+            raise ValueError("checkpoint is missing required student_head state")
         student_head.load_state_dict(payload["student_head"])
-    if teacher_head is not None and payload.get("teacher_head") is not None:
+    if teacher_head is not None:
+        if payload.get("teacher_head") is None:
+            raise ValueError("checkpoint is missing required teacher_head state")
         teacher_head.load_state_dict(payload["teacher_head"])
     optimizer.load_state_dict(payload["optimizer"])
+    parameter = next(iter(optimizer.param_groups[0]["params"]), None)
+    if parameter is not None:
+        device = parameter.device
+        for state in optimizer.state.values():
+            for key, value in list(state.items()):
+                if hasattr(value, "to"):
+                    state[key] = value.to(device)
     random.setstate(payload["rng_python"])
     torch.set_rng_state(payload["rng_torch"])
     if payload.get("rng_cuda") is not None and torch.cuda.is_available():

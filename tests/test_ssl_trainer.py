@@ -13,7 +13,10 @@ class SSLTrainerTests(unittest.TestCase):
         source = (Path(__file__).parents[1] / "src/histoprompt_lora/ssl/trainer.py").read_text(encoding="utf-8")
         checkpoint = (Path(__file__).parents[1] / "src/histoprompt_lora/ssl/checkpointing.py").read_text(encoding="utf-8")
         self.assertIn("accumulation_steps", source)
+        self.assertIn("student_prompt", source)
+        self.assertIn("teacher_prompt", source)
         self.assertIn("rng_cuda", checkpoint)
+        self.assertIn("missing required student_head", checkpoint)
 
     def test_smoke_script_is_valid_python(self) -> None:
         ast.parse((Path(__file__).parents[1] / "scripts/smoke_trainer.py").read_text(encoding="utf-8"))

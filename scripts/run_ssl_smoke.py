@@ -97,19 +97,23 @@ def main() -> None:
     optimizer = torch.optim.AdamW(list(student.prompt_bank.parameters()) + list(student_head_ddp.parameters()), lr=1e-3)
     trainer = DINOTrainer(student_head=student_head_ddp, teacher_head=teacher_head,
                           dino_loss=DINOLoss(), optimizer=optimizer,
-                          accumulation_steps=args.accumulation_steps)
+                          accumulation_steps=args.accumulation_steps,
+                          student_prompt=student.prompt_bank, teacher_prompt=teacher.prompt_bank)
     teacher.eval(); student_ddp.train()
     # Frozen DINOv3 remains in evaluation mode; only prompt/head parameters train.
     student.backbone.eval()
     start_epoch = 0
+    total_optimizer_steps = 0
     if args.resume:
         from histoprompt_lora.ssl import load_checkpoint
-        load_checkpoint(args.resume, student=student, teacher=teacher, loss=trainer.dino_loss, optimizer=optimizer,
-                        student_head=student_head, teacher_head=teacher_head)
-        start_epoch = 1
+        state = load_checkpoint(args.resume, student=student, teacher=teacher, loss=trainer.dino_loss, optimizer=optimizer,
+                                student_head=student_head, teacher_head=teacher_head)
+        start_epoch = state["epoch"]
+        total_optimizer_steps = state["step"]
+        if args.epochs <= start_epoch:
+            raise ValueError(f"resume checkpoint is at epoch {start_epoch}; --epochs must be greater")
     epochs = args.epochs if args.epochs > 0 else 1
     microsteps_per_epoch = (len(loader) if args.epochs > 0 else args.steps * args.accumulation_steps)
-    total_optimizer_steps = 0
     for epoch in range(start_epoch + 1, epochs + 1):
         if sampler is not None:
             sampler.set_epoch(epoch)
