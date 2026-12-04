@@ -13,7 +13,8 @@ class DINOTrainer:
     def __init__(self, *, student_head: Any, teacher_head: Any, dino_loss: Any,
                  optimizer: Any, ema_momentum: float = 0.996,
                  accumulation_steps: int = 1, clip_grad_norm: float | None = 3.0,
-                 student_prompt: Any | None = None, teacher_prompt: Any | None = None) -> None:
+                 student_prompt: Any | None = None, teacher_prompt: Any | None = None,
+                 scaler: Any | None = None) -> None:
         if accumulation_steps <= 0:
             raise ValueError("accumulation_steps must be positive")
         if not 0 <= ema_momentum <= 1:
@@ -23,6 +24,7 @@ class DINOTrainer:
         if (student_prompt is None) != (teacher_prompt is None):
             raise ValueError("student_prompt and teacher_prompt must be provided together")
         self.dino_loss, self.optimizer = dino_loss, optimizer
+        self.scaler = scaler
         self.ema_momentum = ema_momentum
         self.accumulation_steps = accumulation_steps
         self.clip_grad_norm = clip_grad_norm
@@ -47,7 +49,11 @@ class DINOTrainer:
         loss = self.dino_loss(student_logits, teacher_logits)
         if not __import__("torch").isfinite(loss).item():
             raise FloatingPointError("DINO loss became non-finite")
-        (loss / self.accumulation_steps).backward()
+        scaled_loss = loss / self.accumulation_steps
+        if self.scaler is not None:
+            self.scaler.scale(scaled_loss).backward()
+        else:
+            scaled_loss.backward()
         self._pending_steps += 1
         if self._pending_steps >= self.accumulation_steps:
             self.optimizer_step()
@@ -63,8 +69,14 @@ class DINOTrainer:
                 if parameter.grad is not None
             ]
             if parameters:
+                if self.scaler is not None:
+                    self.scaler.unscale_(self.optimizer)
                 torch.nn.utils.clip_grad_norm_(parameters, self.clip_grad_norm)
-        self.optimizer.step()
+        if self.scaler is not None:
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
+        else:
+            self.optimizer.step()
         self.optimizer.zero_grad(set_to_none=True)
         ema_update(self.teacher_head, self.student_head, self.ema_momentum)
         if self.student_prompt is not None:

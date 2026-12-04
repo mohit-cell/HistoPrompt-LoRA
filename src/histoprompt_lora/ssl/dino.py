@@ -38,7 +38,9 @@ class DINOHead(nn.Module):
     def forward(self, features: Any) -> Any:
         projected = nn.functional.normalize(self.mlp(features), dim=-1)
         normalized_weight = nn.functional.normalize(self.prototypes.weight, dim=1)
-        return nn.functional.linear(projected, normalized_weight)
+        # Keep DINO logits/loss numerically stable when the forward path uses
+        # CUDA float16 autocast; gradients still flow through the cast.
+        return nn.functional.linear(projected, normalized_weight).float()
 
 
 class DINOLoss(nn.Module):
@@ -64,8 +66,8 @@ class DINOLoss(nn.Module):
             raise ValueError("DINO teacher must receive exactly two global views")
         if len(student_logits) != 8:
             raise ValueError("DINO student must receive two global plus six local views")
-        teacher_probs = [torch.softmax((logits.detach() - self.center) / self.teacher_temperature, dim=-1) for logits in teacher_logits]
-        student_log_probs = [torch.log_softmax(logits / self.student_temperature, dim=-1) for logits in student_logits]
+        teacher_probs = [torch.softmax((logits.detach().float() - self.center) / self.teacher_temperature, dim=-1) for logits in teacher_logits]
+        student_log_probs = [torch.log_softmax(logits.float() / self.student_temperature, dim=-1) for logits in student_logits]
         total = student_logits[0].new_zeros(())
         pair_count = 0
         for teacher_index, teacher_prob in enumerate(teacher_probs):
@@ -75,7 +77,7 @@ class DINOLoss(nn.Module):
                 total = total - torch.sum(teacher_prob * student_log_prob, dim=-1).mean()
                 pair_count += 1
         with torch.no_grad():
-            batch_center = torch.cat(teacher_logits, dim=0).mean(dim=0, keepdim=True)
+            batch_center = torch.cat([logits.float() for logits in teacher_logits], dim=0).mean(dim=0, keepdim=True)
             if torch.distributed.is_available() and torch.distributed.is_initialized():
                 torch.distributed.all_reduce(batch_center)
                 batch_center.div_(torch.distributed.get_world_size())

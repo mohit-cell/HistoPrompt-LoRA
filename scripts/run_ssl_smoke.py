@@ -98,6 +98,7 @@ def main() -> None:
         device = torch.device(args.device)
     if device.type == "cuda":
         torch.set_float32_matmul_precision("high")
+    amp_enabled = args.amp and device.type == "cuda"
     dataset = SourceCropDataset(args.dataset_root, limit=args.limit, seed=42)
     sampler = DistributedSampler(dataset, num_replicas=world_size, rank=rank, shuffle=True)
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, sampler=sampler, drop_last=True,
@@ -129,7 +130,8 @@ def main() -> None:
     trainer = DINOTrainer(student_head=student_head_ddp, teacher_head=teacher_head,
                           dino_loss=DINOLoss(), optimizer=optimizer,
                           accumulation_steps=args.accumulation_steps,
-                          student_prompt=student.prompt_bank, teacher_prompt=teacher.prompt_bank)
+                          student_prompt=student.prompt_bank, teacher_prompt=teacher.prompt_bank,
+                          scaler=torch.amp.GradScaler("cuda", enabled=amp_enabled))
     teacher.eval(); student_ddp.train()
     # Frozen DINOv3 remains in evaluation mode; only prompt/head parameters train.
     student.backbone.eval()
@@ -140,7 +142,7 @@ def main() -> None:
     if args.resume:
         from histoprompt_lora.ssl import load_checkpoint
         state = load_checkpoint(args.resume, student=student, teacher=teacher, loss=trainer.dino_loss, optimizer=optimizer,
-                                student_head=student_head, teacher_head=teacher_head)
+                                student_head=student_head, teacher_head=teacher_head, scaler=trainer.scaler)
         start_epoch = state["epoch"]
         total_optimizer_steps = state["step"]
         resume_microstep = int(state["config"].get("microstep", 0))
@@ -173,8 +175,7 @@ def main() -> None:
                 views, hospitals = next(iterator)
             views = [view.to(device, non_blocking=True) for view in views]
             hospitals = hospitals.to(device)
-            use_amp = args.amp and device.type == "cuda"
-            with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
+            with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp_enabled):
                 with torch.inference_mode():
                     teacher_features = encode_views(teacher, views[:2], hospitals, device=device,
                                                     chunk_size=min(args.view_chunk_size, 2), mode="shared_and_hospital")
@@ -190,6 +191,7 @@ def main() -> None:
                 if total_optimizer_steps % args.checkpoint_interval == 0 and rank == 0:
                     save_checkpoint(args.output, student=student, teacher=teacher, loss=trainer.dino_loss,
                                     optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
+                                    scaler=trainer.scaler,
                                     epoch=epoch, step=total_optimizer_steps,
                                     config={"split": "source_train", "prompt_mode": "shared_and_hospital",
                                             "epochs": args.epochs, "microstep": microstep,
@@ -205,12 +207,14 @@ def main() -> None:
             epoch_path = output_path.with_name(f"epoch_{epoch:03d}.pt")
             save_checkpoint(epoch_path, student=student, teacher=teacher, loss=trainer.dino_loss,
                             optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
+                            scaler=trainer.scaler,
                             epoch=epoch, step=total_optimizer_steps,
                             config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs,
                                     "microstep": microsteps_per_epoch, "world_size": world_size})
     if rank == 0:
         save_checkpoint(args.output, student=student, teacher=teacher, loss=trainer.dino_loss,
                         optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
+                        scaler=trainer.scaler,
                         epoch=epochs, step=total_optimizer_steps,
                         config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs,
                                 "steps": args.steps, "microstep": microsteps_per_epoch, "world_size": world_size})
