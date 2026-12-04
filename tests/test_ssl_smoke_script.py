@@ -11,6 +11,7 @@ class SSLRealDataSmokeTests(unittest.TestCase):
         source = (Path(__file__).parents[1] / "scripts/run_ssl_smoke.py").read_text(encoding="utf-8")
         self.assertIn('"split": "source_train"', source)
         self.assertIn("Tumor labels are intentionally not returned", source)
+        self.assertIn("view-chunk-size", source)
 
 
 if __name__ == "__main__":

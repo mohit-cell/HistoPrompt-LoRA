@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import time
 from pathlib import Path
 
 import torch
@@ -48,6 +49,19 @@ def collate(batch: list[dict[str, object]]) -> tuple[list[torch.Tensor], torch.T
     return views, hospitals
 
 
+def encode_views(model: torch.nn.Module, views: list[torch.Tensor], hospitals: torch.Tensor,
+                 *, device: torch.device, chunk_size: int, mode: str) -> list[torch.Tensor]:
+    """Encode view groups in larger batches to reduce Python/kernel-launch overhead."""
+    outputs: list[torch.Tensor] = []
+    for start in range(0, len(views), chunk_size):
+        chunk = views[start : start + chunk_size]
+        images = torch.cat(chunk, dim=0)
+        routed_hospitals = hospitals.repeat(len(chunk))
+        result = model(images.to(device, non_blocking=True), routed_hospitals.to(device, non_blocking=True), mode=mode)
+        outputs.extend(result["x_norm_clstoken"].chunk(len(chunk), dim=0))
+    return outputs
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset-root", required=True)
@@ -60,11 +74,15 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--accumulation-steps", type=int, default=8)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--view-chunk-size", type=int, default=2,
+                        help="number of views encoded together; increase only after a memory smoke test")
+    parser.add_argument("--amp", action="store_true",
+                        help="use CUDA float16 autocast for the forward/loss path")
     parser.add_argument("--output", default="output/ssl_smoke/checkpoints/latest.pt")
     parser.add_argument("--resume", default="")
     args = parser.parse_args()
-    if args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0 or args.workers < 0:
-        raise ValueError("limit/workers must be nonnegative; steps/epochs/batch-size must be positive/nonnegative")
+    if args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0 or args.workers < 0 or args.view_chunk_size <= 0:
+        raise ValueError("limit/workers must be nonnegative; steps/epochs/batch-size/chunk-size must be positive/nonnegative")
     distributed = "LOCAL_RANK" in __import__("os").environ
     rank = int(__import__("os").environ.get("RANK", "0"))
     local_rank = int(__import__("os").environ.get("LOCAL_RANK", "0"))
@@ -104,6 +122,7 @@ def main() -> None:
     student.backbone.eval()
     start_epoch = 0
     total_optimizer_steps = 0
+    started = time.perf_counter()
     if args.resume:
         from histoprompt_lora.ssl import load_checkpoint
         state = load_checkpoint(args.resume, student=student, teacher=teacher, loss=trainer.dino_loss, optimizer=optimizer,
@@ -126,14 +145,20 @@ def main() -> None:
                 views, hospitals = next(iterator)
             views = [view.to(device, non_blocking=True) for view in views]
             hospitals = hospitals.to(device)
-            with torch.no_grad():
-                teacher_features = [teacher(views[index], hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for index in range(2)]
-            student_features = [student_ddp(view, hospitals, mode="shared_and_hospital")["x_norm_clstoken"] for view in views]
-            loss = trainer.train_batch(student_features, teacher_features)
+            use_amp = args.amp and device.type == "cuda"
+            with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
+                with torch.no_grad():
+                    teacher_features = encode_views(teacher, views[:2], hospitals, device=device,
+                                                    chunk_size=min(args.view_chunk_size, 2), mode="shared_and_hospital")
+                student_features = encode_views(student_ddp, views, hospitals, device=device,
+                                                chunk_size=args.view_chunk_size, mode="shared_and_hospital")
+                loss = trainer.train_batch(student_features, teacher_features)
             if microstep % args.accumulation_steps == 0:
                 total_optimizer_steps += 1
                 if total_optimizer_steps % 10 == 0:
-                    print(f"epoch: {epoch} step: {total_optimizer_steps} loss: {loss:.6f}")
+                    elapsed = time.perf_counter() - started
+                    print(f"epoch: {epoch} step: {total_optimizer_steps} loss: {loss:.6f} "
+                          f"microsteps/s: {microstep / max(elapsed, 1e-6):.3f}")
         partial_accumulation = microsteps_per_epoch % args.accumulation_steps != 0
         trainer.flush()
         if partial_accumulation:
