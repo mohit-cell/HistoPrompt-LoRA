@@ -32,12 +32,15 @@ def main() -> None:
     batches = [([torch.randn(4, 384, device=device) for _ in range(8)],
                 [torch.randn(4, 384, device=device) for _ in range(2)]) for _ in range(4)]
 
+    # Both trajectories must start from byte-identical student/teacher weights.
+    torch.manual_seed(11)
     full, full_student, full_teacher, full_optimizer = make_trainer()
     full_student.to(device); full_teacher.to(device)
     for student_features, teacher_features in batches:
         full.train_batch(student_features, teacher_features)
     full.flush()
 
+    torch.manual_seed(11)
     resumed, resumed_student, resumed_teacher, resumed_optimizer = make_trainer()
     resumed_student.to(device); resumed_teacher.to(device)
     for student_features, teacher_features in batches[:2]:
