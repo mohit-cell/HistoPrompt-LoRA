@@ -15,6 +15,9 @@ class SSLTrainerTests(unittest.TestCase):
         self.assertIn("accumulation_steps", source)
         self.assertIn("rng_cuda", checkpoint)
 
+    def test_smoke_script_is_valid_python(self) -> None:
+        ast.parse((Path(__file__).parents[1] / "scripts/smoke_trainer.py").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
