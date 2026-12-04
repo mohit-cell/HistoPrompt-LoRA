@@ -31,6 +31,12 @@ class DINOTrainer:
         """Consume eight student and two teacher feature tensors; return loss."""
         if len(student_features) != 8 or len(teacher_features) != 2:
             raise ValueError("expected eight student and two teacher views")
+        # Loss buffers (notably the centering vector) must share the model device
+        # after a caller moves the heads to CUDA.
+        student_parameter = next(self.student_head.parameters(), None)
+        if student_parameter is not None and hasattr(self.dino_loss, "center"):
+            if self.dino_loss.center.device != student_parameter.device:
+                self.dino_loss.to(student_parameter.device)
         student_logits = [self.student_head(features) for features in student_features]
         with __import__("torch").no_grad():
             teacher_logits = [self.teacher_head(features) for features in teacher_features]
