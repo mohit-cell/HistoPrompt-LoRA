@@ -171,6 +171,11 @@ def main() -> None:
         print(f"extracting {split} with prompt mode {mode}: {len(datasets[split])} images")
         features[split] = extract_features(model, loaders[split], mode=mode, device=device)
 
+    # DataLoader iterator creation can consume the global torch RNG even when
+    # shuffle=False (worker/base-seed initialization). Reset immediately before
+    # classifier construction so adding optional OOD-test extraction cannot
+    # change the linear-probe initialization for the same explicit seed.
+    seed_everything(args.seed)
     classifier, id_metrics = train_linear_probe(
         features["source_train"][0], features["source_train"][1],
         features["source_id_val"][0], features["source_id_val"][1],

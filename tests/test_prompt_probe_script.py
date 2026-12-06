@@ -16,6 +16,12 @@ class PromptProbeScriptTests(unittest.TestCase):
         self.assertIn('"ood_val"', source)
         self.assertIn("--include-ood-test", source)
 
+    def test_probe_reseeds_after_feature_extraction(self) -> None:
+        source = (Path(__file__).parents[1] / "scripts" / "run_prompt_probe.py").read_text(encoding="utf-8")
+        extraction_end = source.index("features[split] = extract_features")
+        probe_start = source.index("classifier, id_metrics", extraction_end)
+        self.assertIn("seed_everything(args.seed)", source[extraction_end:probe_start])
+
 
 if __name__ == "__main__":
     unittest.main()
