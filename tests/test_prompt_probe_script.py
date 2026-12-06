@@ -12,6 +12,7 @@ class PromptProbeScriptTests(unittest.TestCase):
         source = (Path(__file__).parents[1] / "scripts" / "run_prompt_probe.py").read_text(encoding="utf-8")
         self.assertIn('choices=("shared", "shared_and_hospital", "disabled")', source)
         self.assertIn('default="shared"', source)
+        self.assertIn('default=123', source)
         self.assertIn('"ood_val"', source)
         self.assertNotIn('"ood_test"', source)
 

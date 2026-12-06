@@ -26,6 +26,7 @@ from histoprompt_lora.evaluation.linear_probe import (
 )
 from histoprompt_lora.models.backbones.dinov3 import load_dinov3_vits16
 from histoprompt_lora.models.prompts import DomainPromptBank, PromptedDINOv3, PromptMode
+from histoprompt_lora.utils import seed_everything
 
 
 class LabeledPatchDataset(Dataset):
@@ -132,11 +133,13 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--limit", type=int, default=None, help="limit each split for a smoke run")
     parser.add_argument("--probe-epochs", type=int, default=20)
+    parser.add_argument("--seed", type=int, default=123, help="reproducible linear-probe initialization seed")
     parser.add_argument("--prompt-mode", choices=("shared", "shared_and_hospital", "disabled"), default="shared")
     args = parser.parse_args()
-    if args.batch_size <= 0 or args.workers < 0 or args.probe_epochs <= 0:
-        raise ValueError("batch-size and probe-epochs must be positive; workers must be nonnegative")
+    if args.batch_size <= 0 or args.workers < 0 or args.probe_epochs <= 0 or args.seed < 0:
+        raise ValueError("batch-size/probe-epochs must be positive; workers/seed must be nonnegative")
 
+    seed_everything(args.seed)
     device = torch.device(args.device)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA was requested but is unavailable")
