@@ -14,7 +14,7 @@ class PromptProbeScriptTests(unittest.TestCase):
         self.assertIn('default="shared"', source)
         self.assertIn('default=123', source)
         self.assertIn('"ood_val"', source)
-        self.assertNotIn('"ood_test"', source)
+        self.assertIn("--include-ood-test", source)
 
 
 if __name__ == "__main__":

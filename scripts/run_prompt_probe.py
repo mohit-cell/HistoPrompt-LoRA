@@ -135,6 +135,8 @@ def main() -> None:
     parser.add_argument("--probe-epochs", type=int, default=20)
     parser.add_argument("--seed", type=int, default=123, help="reproducible linear-probe initialization seed")
     parser.add_argument("--prompt-mode", choices=("shared", "shared_and_hospital", "disabled"), default="shared")
+    parser.add_argument("--include-ood-test", action="store_true",
+                        help="explicitly evaluate official OOD test after configuration is frozen")
     args = parser.parse_args()
     if args.batch_size <= 0 or args.workers < 0 or args.probe_epochs <= 0 or args.seed < 0:
         raise ValueError("batch-size/probe-epochs must be positive; workers/seed must be nonnegative")
@@ -149,6 +151,8 @@ def main() -> None:
         Path(args.repo), Path(args.backbone_checkpoint), Path(args.ssl_checkpoint), device,
     )
     splits = ("source_train", "source_id_val", "ood_val")
+    if args.include_ood_test:
+        splits = (*splits, "ood_test")
     datasets = {
         split: LabeledPatchDataset(records_for_split(adapter, split, args.limit), transform)
         for split in splits
@@ -172,7 +176,12 @@ def main() -> None:
         config=LinearProbeConfig(epochs=args.probe_epochs), device=device,
     )
     ood_metrics = evaluate_linear_probe(classifier, features["ood_val"][0], features["ood_val"][1])
-    print({"prompt_mode": mode, "id_val": id_metrics, "ood_val": ood_metrics})
+    metrics = {"prompt_mode": mode, "id_val": id_metrics, "ood_val": ood_metrics}
+    if args.include_ood_test:
+        metrics["ood_test"] = evaluate_linear_probe(
+            classifier, features["ood_test"][0], features["ood_test"][1],
+        )
+    print(metrics)
 
 
 if __name__ == "__main__":
