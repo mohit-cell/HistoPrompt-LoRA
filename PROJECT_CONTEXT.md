@@ -2,6 +2,13 @@
 
 ## Approved follow-up configuration
 
+Strict hospital updates are required for new runs: hospital banks are separate
+Parameters, so absent/dropped banks retain grad=None over an accumulation window.
+AdamW skips their weight decay, momentum and step counters; teacher prompt EMA
+also skips inactive banks. Mixed windows update the union of retained hospitals.
+Legacy packed-bank checkpoint evaluation remains supported, but training resume
+into strict mode is rejected. Existing checkpoints and results are unchanged.
+
 User approved a separate last-two-block plus hospital-prompt-dropout experiment.
 See `docs/LAST_TWO_EXPERIMENT.md`. Frozen mode remains the default; `last_two`
 uses student block LR 1e-5 and teacher block EMA. Historical frozen run and backups

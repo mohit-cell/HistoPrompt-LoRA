@@ -105,9 +105,12 @@ def main() -> None:
         raise ValueError("last_two requires an explicit new --output path")
     if not args.resume and Path(args.output).expanduser().exists():
         raise ValueError("output already exists; choose a new run directory or explicitly resume")
-    experiment_config = {"backbone_mode": args.backbone_mode, "backbone_lr": args.backbone_lr}
+    experiment_config = {"backbone_mode": args.backbone_mode, "backbone_lr": args.backbone_lr,
+                         "strict_hospital_updates": True}
     if args.resume:
         saved_config = torch.load(args.resume, map_location="cpu", weights_only=False).get("config", {})
+        if not saved_config.get("strict_hospital_updates", False):
+            raise ValueError("legacy optimizer uses packed hospital banks; start a new strict-update run")
         if (saved_config.get("backbone_mode", "frozen") != args.backbone_mode
                 or saved_config.get("hospital_prompt_dropout", 0.0) != args.hospital_prompt_dropout):
             raise ValueError("resume configuration differs: start a new experiment from pretrained weights")
@@ -139,8 +142,8 @@ def main() -> None:
                         prefetch_factor=2 if args.workers > 0 else None)
     backbone_student = load_dinov3_vits16(args.repo, args.checkpoint)
     backbone_teacher = load_dinov3_vits16(args.repo, args.checkpoint)
-    prompt_student = DomainPromptBank(source_hospitals=(0, 3, 4))
-    prompt_teacher = DomainPromptBank(source_hospitals=(0, 3, 4))
+    prompt_student = DomainPromptBank(source_hospitals=(0, 3, 4), strict_updates=True)
+    prompt_teacher = DomainPromptBank(source_hospitals=(0, 3, 4), strict_updates=True)
     prompt_teacher.load_state_dict(prompt_student.state_dict())
     student = PromptedDINOv3(backbone_student, prompt_student,
                             train_last_two=args.backbone_mode == "last_two").to(device)
@@ -156,7 +159,7 @@ def main() -> None:
             raise RuntimeError(f"incorrect trainability: {name}")
     if any(parameter.requires_grad for parameter in teacher.parameters()):
         raise RuntimeError("teacher unexpectedly has trainable parameters")
-    student_ddp = DistributedDataParallel(student, device_ids=[local_rank]) if distributed else student
+    student_ddp = DistributedDataParallel(student, device_ids=[local_rank], find_unused_parameters=True) if distributed else student
     student_head_ddp = DistributedDataParallel(student_head, device_ids=[local_rank]) if distributed else student_head
     groups = [{"params": list(student.prompt_bank.parameters()) + list(student_head_ddp.parameters()), "lr": 1e-3}]
     if args.backbone_mode == "last_two":

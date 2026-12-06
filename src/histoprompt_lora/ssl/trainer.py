@@ -88,7 +88,6 @@ class DINOTrainer:
             self.scaler.update()
         else:
             self.optimizer.step()
-        self.optimizer.zero_grad(set_to_none=True)
         # If AMP skipped an overflowed step, keep teacher/student EMA states in
         # sync with the unchanged student rather than advancing the teacher.
         if finite_gradients:
@@ -96,7 +95,18 @@ class DINOTrainer:
                 ema_update(self.teacher_blocks, self.student_blocks, self.ema_momentum)
             ema_update(self.teacher_head, self.student_head, self.ema_momentum)
             if self.student_prompt is not None:
-                ema_update(self.teacher_prompt, self.student_prompt, self.ema_momentum)
+                if getattr(self.student_prompt, "strict_updates", False):
+                    # Separate Parameters retain grad=None when absent from the
+                    # entire accumulation window. AdamW skips these parameters,
+                    # including momentum, weight decay, and per-bank step state.
+                    with torch.no_grad():
+                        for name, target in self.teacher_prompt.named_parameters():
+                            source = dict(self.student_prompt.named_parameters())[name]
+                            if source.grad is not None:
+                                target.mul_(self.ema_momentum).add_(source, alpha=1-self.ema_momentum)
+                else:
+                    ema_update(self.teacher_prompt, self.student_prompt, self.ema_momentum)
+        self.optimizer.zero_grad(set_to_none=True)
         self._pending_steps = 0
 
     def flush(self) -> None:

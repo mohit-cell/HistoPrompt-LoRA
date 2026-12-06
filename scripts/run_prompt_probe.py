@@ -91,7 +91,8 @@ def load_prompted_student(
     if not isinstance(student_state, dict):
         raise ValueError("SSL checkpoint is missing the student state")
     backbone = load_dinov3_vits16(repo, backbone_checkpoint)
-    prompt_bank = DomainPromptBank(source_hospitals=(0, 3, 4))
+    prompt_bank = DomainPromptBank(source_hospitals=(0, 3, 4),
+                                  strict_updates="prompt_bank.hospital_banks.0" in student_state)
     model = PromptedDINOv3(backbone, prompt_bank).to(device)
     model.load_state_dict(student_state, strict=True)
     model.eval()

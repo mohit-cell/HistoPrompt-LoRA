@@ -35,6 +35,7 @@ class DomainPromptBank(nn.Module):
         hospital_count: int = 4,
         source_hospitals: tuple[int, ...] = (0, 3, 4),
         initialization_std: float = 0.1,
+        strict_updates: bool = False,
     ) -> None:
         if torch is None:
             raise RuntimeError("PyTorch is required to instantiate DomainPromptBank")
@@ -51,9 +52,19 @@ class DomainPromptBank(nn.Module):
         self.source_hospitals = tuple(source_hospitals)
         self._hospital_to_index = {hospital: index for index, hospital in enumerate(source_hospitals)}
         self.shared = nn.Parameter(torch.empty(shared_count, embedding_dim))
-        self.hospital = nn.Parameter(torch.empty(len(source_hospitals), hospital_count, embedding_dim))
+        self.strict_updates = strict_updates
+        if strict_updates:
+            self.hospital_banks = nn.ParameterList([
+                nn.Parameter(torch.empty(hospital_count, embedding_dim)) for _ in source_hospitals
+            ])
+        else:
+            self.hospital = nn.Parameter(torch.empty(len(source_hospitals), hospital_count, embedding_dim))
         nn.init.trunc_normal_(self.shared, mean=0.0, std=initialization_std)
-        nn.init.trunc_normal_(self.hospital, mean=0.0, std=initialization_std)
+        if strict_updates:
+            for bank in self.hospital_banks:
+                nn.init.trunc_normal_(bank, mean=0.0, std=initialization_std)
+        else:
+            nn.init.trunc_normal_(self.hospital, mean=0.0, std=initialization_std)
 
     def forward(
         self,
@@ -77,11 +88,12 @@ class DomainPromptBank(nn.Module):
         routed = []
         for hospital_id, keep in zip(hospital_ids.tolist(), hospital_prompt_mask.tolist()):
             if not keep:
-                routed.append(self.hospital.new_zeros((self.hospital_count, self.embedding_dim)))
+                routed.append(self.shared.new_zeros((self.hospital_count, self.embedding_dim)))
                 continue
             if hospital_id not in self._hospital_to_index:
                 raise ValueError(f"hospital {hospital_id} is not a source hospital")
-            routed.append(self.hospital[self._hospital_to_index[hospital_id]])
+            index = self._hospital_to_index[hospital_id]
+            routed.append(self.hospital_banks[index] if self.strict_updates else self.hospital[index])
         return torch.cat((shared, torch.stack(routed)), dim=1)
 
 
