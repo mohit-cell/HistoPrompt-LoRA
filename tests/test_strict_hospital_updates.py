@@ -9,6 +9,12 @@ except ImportError:
 
 @unittest.skipIf(torch is None, "requires PyTorch")
 class StrictHospitalUpdatesTests(unittest.TestCase):
+    def test_unknown_hospital_rejected_even_when_prompt_is_dropped(self):
+        from histoprompt_lora.models.prompts import DomainPromptBank
+        bank = DomainPromptBank(embedding_dim=4, strict_updates=True)
+        with self.assertRaises(ValueError):
+            bank(torch.tensor([1]), hospital_prompt_mask=torch.tensor([False]))
+
     def test_adamw_inactive_banks_and_state_remain_exactly_unchanged(self):
         from histoprompt_lora.models.prompts import DomainPromptBank
         bank = DomainPromptBank(embedding_dim=4, strict_updates=True)

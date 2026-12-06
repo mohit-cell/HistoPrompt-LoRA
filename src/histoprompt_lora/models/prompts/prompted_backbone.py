@@ -19,7 +19,7 @@ from .domain_prompts import DomainPromptBank, PromptMode, insert_prompts_before_
 
 
 class PromptedDINOv3(nn.Module):
-    """Wrap a native DINOv3 model while keeping every backbone weight frozen."""
+    """Wrap DINOv3 with late prompts and an optional trainable final block pair."""
 
     def __init__(self, backbone: Any, prompt_bank: DomainPromptBank, *, insertion_block: int = 10,
                  train_last_two: bool = False) -> None:
@@ -60,6 +60,11 @@ class PromptedDINOv3(nn.Module):
             if hospital_prompt_mask.shape != (batch_size,):
                 raise ValueError("hospital_prompt_mask must have shape [batch]")
             hospital_prompt_mask = hospital_prompt_mask.to(device=tokens.device, dtype=torch.bool)
+
+        # Validate before grouping so a dropped sample cannot hide an invalid
+        # hospital ID by taking the shared-only path.
+        if mode == "shared_and_hospital":
+            self.prompt_bank.validate_hospital_ids(hospital_ids)
 
         # Mixed prompt lengths require separate dense sequences. Run kept and
         # dropped samples as groups, then restore the original batch order.

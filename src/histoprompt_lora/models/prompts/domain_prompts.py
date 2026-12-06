@@ -66,6 +66,13 @@ class DomainPromptBank(nn.Module):
         else:
             nn.init.trunc_normal_(self.hospital, mean=0.0, std=initialization_std)
 
+    def validate_hospital_ids(self, hospital_ids: Any) -> None:
+        """Reject domains not represented by the source-hospital prompt bank."""
+        unknown = sorted({int(value) for value in hospital_ids.tolist()
+                          if int(value) not in self._hospital_to_index})
+        if unknown:
+            raise ValueError(f"hospital(s) {unknown} are not source hospitals")
+
     def forward(
         self,
         hospital_ids: Any,
@@ -81,6 +88,7 @@ class DomainPromptBank(nn.Module):
         shared = self.shared.unsqueeze(0).expand(batch_size, -1, -1)
         if mode == "shared":
             return shared
+        self.validate_hospital_ids(hospital_ids)
         if hospital_prompt_mask is None:
             hospital_prompt_mask = torch.ones(batch_size, dtype=torch.bool, device=hospital_ids.device)
         if hospital_prompt_mask.shape != (batch_size,):

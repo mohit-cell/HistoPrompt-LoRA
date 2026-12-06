@@ -106,14 +106,25 @@ def main() -> None:
     if not args.resume and Path(args.output).expanduser().exists():
         raise ValueError("output already exists; choose a new run directory or explicitly resume")
     experiment_config = {"backbone_mode": args.backbone_mode, "backbone_lr": args.backbone_lr,
-                         "strict_hospital_updates": True}
+                         "strict_hospital_updates": True, "batch_size": args.batch_size,
+                         "accumulation_steps": args.accumulation_steps, "limit": args.limit}
     if args.resume:
         saved_config = torch.load(args.resume, map_location="cpu", weights_only=False).get("config", {})
         if not saved_config.get("strict_hospital_updates", False):
             raise ValueError("legacy optimizer uses packed hospital banks; start a new strict-update run")
-        if (saved_config.get("backbone_mode", "frozen") != args.backbone_mode
-                or saved_config.get("hospital_prompt_dropout", 0.0) != args.hospital_prompt_dropout):
-            raise ValueError("resume configuration differs: start a new experiment from pretrained weights")
+        expected_resume_config = {
+            "backbone_mode": args.backbone_mode,
+            "backbone_lr": args.backbone_lr,
+            "hospital_prompt_dropout": args.hospital_prompt_dropout,
+            "batch_size": args.batch_size,
+            "accumulation_steps": args.accumulation_steps,
+            "limit": args.limit,
+        }
+        mismatches = [name for name, value in expected_resume_config.items()
+                      if saved_config.get(name) != value]
+        if mismatches:
+            joined = ", ".join(mismatches)
+            raise ValueError(f"resume configuration differs ({joined}); start a new experiment from pretrained weights")
     if (args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0
             or args.workers < 0 or args.view_chunk_size <= 0 or args.checkpoint_interval <= 0
             or not 0.0 <= args.hospital_prompt_dropout <= 1.0):
