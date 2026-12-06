@@ -21,7 +21,8 @@ from .domain_prompts import DomainPromptBank, PromptMode, insert_prompts_before_
 class PromptedDINOv3(nn.Module):
     """Wrap a native DINOv3 model while keeping every backbone weight frozen."""
 
-    def __init__(self, backbone: Any, prompt_bank: DomainPromptBank, *, insertion_block: int = 10) -> None:
+    def __init__(self, backbone: Any, prompt_bank: DomainPromptBank, *, insertion_block: int = 10,
+                 train_last_two: bool = False) -> None:
         if torch is None:
             raise RuntimeError("PyTorch is required to instantiate PromptedDINOv3")
         super().__init__()
@@ -34,6 +35,9 @@ class PromptedDINOv3(nn.Module):
         self.insertion_block = insertion_block
         for parameter in self.backbone.parameters():
             parameter.requires_grad_(False)
+        if train_last_two:
+            for parameter in self.backbone.blocks[10:].parameters():
+                parameter.requires_grad_(True)
         self.backbone.eval()
 
     def forward(

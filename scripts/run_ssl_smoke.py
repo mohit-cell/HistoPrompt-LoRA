@@ -76,6 +76,8 @@ def encode_views(model: torch.nn.Module, views: list[torch.Tensor], hospitals: t
 
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--backbone-mode", choices=("frozen", "last_two"), default="frozen")
+    parser.add_argument("--backbone-lr", type=float, default=1e-5)
     parser.add_argument("--dataset-root", required=True)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--checkpoint", required=True)
@@ -97,6 +99,18 @@ def main() -> None:
     parser.add_argument("--hospital-prompt-dropout", type=float, default=0.5,
                         help="per-image probability of omitting hospital-specific prompts")
     args = parser.parse_args()
+    if args.backbone_lr <= 0:
+        raise ValueError("backbone-lr must be positive")
+    if args.backbone_mode == "last_two" and args.output == "output/ssl_smoke/checkpoints/latest.pt":
+        raise ValueError("last_two requires an explicit new --output path")
+    if not args.resume and Path(args.output).expanduser().exists():
+        raise ValueError("output already exists; choose a new run directory or explicitly resume")
+    experiment_config = {"backbone_mode": args.backbone_mode, "backbone_lr": args.backbone_lr}
+    if args.resume:
+        saved_config = torch.load(args.resume, map_location="cpu", weights_only=False).get("config", {})
+        if (saved_config.get("backbone_mode", "frozen") != args.backbone_mode
+                or saved_config.get("hospital_prompt_dropout", 0.0) != args.hospital_prompt_dropout):
+            raise ValueError("resume configuration differs: start a new experiment from pretrained weights")
     if (args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0
             or args.workers < 0 or args.view_chunk_size <= 0 or args.checkpoint_interval <= 0
             or not 0.0 <= args.hospital_prompt_dropout <= 1.0):
@@ -128,27 +142,35 @@ def main() -> None:
     prompt_student = DomainPromptBank(source_hospitals=(0, 3, 4))
     prompt_teacher = DomainPromptBank(source_hospitals=(0, 3, 4))
     prompt_teacher.load_state_dict(prompt_student.state_dict())
-    student = PromptedDINOv3(backbone_student, prompt_student).to(device)
+    student = PromptedDINOv3(backbone_student, prompt_student,
+                            train_last_two=args.backbone_mode == "last_two").to(device)
     teacher = PromptedDINOv3(backbone_teacher, prompt_teacher).to(device)
     for parameter in teacher.parameters():
         parameter.requires_grad_(False)
     student_head = DINOHead().to(device)
     teacher_head = DINOHead().to(device)
     teacher_head.load_state_dict(student_head.state_dict())
-    if any(parameter.requires_grad for parameter in student.backbone.parameters()):
-        raise RuntimeError("frozen student backbone unexpectedly has trainable parameters")
+    for name, parameter in student.backbone.named_parameters():
+        expected = args.backbone_mode == "last_two" and name.startswith(("blocks.10.", "blocks.11."))
+        if parameter.requires_grad != expected:
+            raise RuntimeError(f"incorrect trainability: {name}")
     if any(parameter.requires_grad for parameter in teacher.parameters()):
         raise RuntimeError("teacher unexpectedly has trainable parameters")
     student_ddp = DistributedDataParallel(student, device_ids=[local_rank]) if distributed else student
     student_head_ddp = DistributedDataParallel(student_head, device_ids=[local_rank]) if distributed else student_head
-    optimizer = torch.optim.AdamW(list(student.prompt_bank.parameters()) + list(student_head_ddp.parameters()), lr=1e-3)
+    groups = [{"params": list(student.prompt_bank.parameters()) + list(student_head_ddp.parameters()), "lr": 1e-3}]
+    if args.backbone_mode == "last_two":
+        groups.append({"params": list(student.backbone.blocks[10:].parameters()), "lr": args.backbone_lr})
+    optimizer = torch.optim.AdamW(groups)
     optimizer_parameter_ids = {id(parameter) for group in optimizer.param_groups for parameter in group["params"]}
-    if any(id(parameter) in optimizer_parameter_ids for parameter in student.backbone.parameters()):
+    if any(id(parameter) in optimizer_parameter_ids for parameter in student.backbone.parameters() if not parameter.requires_grad):
         raise RuntimeError("frozen backbone parameter entered the optimizer")
     trainer = DINOTrainer(student_head=student_head_ddp, teacher_head=teacher_head,
                           dino_loss=DINOLoss(), optimizer=optimizer,
                           accumulation_steps=args.accumulation_steps,
                           student_prompt=student.prompt_bank, teacher_prompt=teacher.prompt_bank,
+                          student_blocks=student.backbone.blocks[10:] if args.backbone_mode == "last_two" else None,
+                          teacher_blocks=teacher.backbone.blocks[10:] if args.backbone_mode == "last_two" else None,
                           scaler=torch.amp.GradScaler("cuda", enabled=amp_enabled))
     teacher.eval(); student_ddp.train()
     # Frozen DINOv3 remains in evaluation mode; only prompt/head parameters train.
@@ -221,7 +243,7 @@ def main() -> None:
                                     optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
                                     scaler=trainer.scaler,
                                     epoch=epoch, step=total_optimizer_steps,
-                                    config={"split": "source_train", "prompt_mode": "shared_and_hospital",
+                                    config={**experiment_config, "split": "source_train", "prompt_mode": "shared_and_hospital",
                                             "hospital_prompt_dropout": args.hospital_prompt_dropout,
                                             "epochs": args.epochs, "microstep": microstep,
                                             "world_size": world_size})
@@ -238,7 +260,7 @@ def main() -> None:
                             optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
                             scaler=trainer.scaler,
                             epoch=epoch, step=total_optimizer_steps,
-                            config={"split": "source_train", "prompt_mode": "shared_and_hospital",
+                            config={**experiment_config, "split": "source_train", "prompt_mode": "shared_and_hospital",
                                     "hospital_prompt_dropout": args.hospital_prompt_dropout, "epochs": args.epochs,
                                     "microstep": microsteps_per_epoch, "world_size": world_size})
     if rank == 0:
@@ -246,7 +268,7 @@ def main() -> None:
                         optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
                         scaler=trainer.scaler,
                         epoch=epochs, step=total_optimizer_steps,
-                        config={"split": "source_train", "prompt_mode": "shared_and_hospital",
+                        config={**experiment_config, "split": "source_train", "prompt_mode": "shared_and_hospital",
                                 "hospital_prompt_dropout": args.hospital_prompt_dropout, "epochs": args.epochs,
                                 "steps": args.steps, "microstep": microsteps_per_epoch, "world_size": world_size})
         print(f"completed source-train SSL run: {epochs} epoch(s), {total_optimizer_steps} optimizer steps")

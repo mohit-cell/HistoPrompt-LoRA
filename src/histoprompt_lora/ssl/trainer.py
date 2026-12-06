@@ -14,7 +14,11 @@ class DINOTrainer:
                  optimizer: Any, ema_momentum: float = 0.996,
                  accumulation_steps: int = 1, clip_grad_norm: float | None = 3.0,
                  student_prompt: Any | None = None, teacher_prompt: Any | None = None,
-                 scaler: Any | None = None) -> None:
+                 scaler: Any | None = None,
+                 student_blocks: Any | None = None, teacher_blocks: Any | None = None) -> None:
+        if (student_blocks is None) != (teacher_blocks is None):
+            raise ValueError("student_blocks and teacher_blocks must be provided together")
+        self.student_blocks, self.teacher_blocks = student_blocks, teacher_blocks
         if accumulation_steps <= 0:
             raise ValueError("accumulation_steps must be positive")
         if not 0 <= ema_momentum <= 1:
@@ -88,6 +92,8 @@ class DINOTrainer:
         # If AMP skipped an overflowed step, keep teacher/student EMA states in
         # sync with the unchanged student rather than advancing the teacher.
         if finite_gradients:
+            if self.student_blocks is not None:
+                ema_update(self.teacher_blocks, self.student_blocks, self.ema_momentum)
             ema_update(self.teacher_head, self.student_head, self.ema_momentum)
             if self.student_prompt is not None:
                 ema_update(self.teacher_prompt, self.student_prompt, self.ema_momentum)

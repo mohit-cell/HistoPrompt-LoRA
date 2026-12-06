@@ -1,5 +1,13 @@
 # Project Context
 
+## Approved follow-up configuration
+
+User approved a separate last-two-block plus hospital-prompt-dropout experiment.
+See `docs/LAST_TWO_EXPERIMENT.md`. Frozen mode remains the default; `last_two`
+uses student block LR 1e-5 and teacher block EMA. Historical frozen run and backups
+are preserved. Tensor tests require the cluster PyTorch environment before launch.
+Prior OOD-test exposure must be disclosed for this follow-up experiment.
+
 ## Status
 
 - Repository initialized on 2026-11-30.
