@@ -51,21 +51,49 @@ class PromptedDINOv3(nn.Module):
         with torch.no_grad():
             for block in self.backbone.blocks[: self.insertion_block]:
                 tokens = block(tokens, rope)
-        prompts = self.prompt_bank(
-            hospital_ids,
-            mode=mode,
-            hospital_prompt_mask=hospital_prompt_mask,
-        )
-        tokens = insert_prompts_before_final_blocks(
-            tokens,
-            prompts,
-            register_count=self.backbone.n_storage_tokens,
-        )
-        for block in self.backbone.blocks[self.insertion_block :]:
-            tokens = block(tokens, rope)
-        normalized = self.backbone.norm(tokens)
+        batch_size = int(tokens.shape[0])
+        if hospital_prompt_mask is not None:
+            if hospital_prompt_mask.shape != (batch_size,):
+                raise ValueError("hospital_prompt_mask must have shape [batch]")
+            hospital_prompt_mask = hospital_prompt_mask.to(device=tokens.device, dtype=torch.bool)
+
+        # Mixed prompt lengths require separate dense sequences. Run kept and
+        # dropped samples as groups, then restore the original batch order.
+        if mode == "shared_and_hospital" and hospital_prompt_mask is not None:
+            groups = [
+                (torch.nonzero(hospital_prompt_mask, as_tuple=False).flatten(), "shared_and_hospital"),
+                (torch.nonzero(~hospital_prompt_mask, as_tuple=False).flatten(), "shared"),
+            ]
+        else:
+            groups = [(torch.arange(batch_size, device=tokens.device), mode)]
+
+        cls_by_sample: list[Any | None] = [None] * batch_size
+        token_groups: list[Any] = []
+        prompt_counts = torch.empty(batch_size, dtype=torch.long, device=tokens.device)
+        for indices, group_mode in groups:
+            if indices.numel() == 0:
+                continue
+            group_tokens = tokens.index_select(0, indices)
+            group_hospitals = hospital_ids.index_select(0, indices)
+            prompts = self.prompt_bank(group_hospitals, mode=group_mode)
+            prompt_counts.index_fill_(0, indices, prompts.shape[1])
+            group_tokens = insert_prompts_before_final_blocks(
+                group_tokens, prompts, register_count=self.backbone.n_storage_tokens,
+            )
+            for block in self.backbone.blocks[self.insertion_block :]:
+                group_tokens = block(group_tokens, rope)
+            normalized = self.backbone.norm(group_tokens)
+            token_groups.append(normalized)
+            for row, original_index in enumerate(indices.tolist()):
+                cls_by_sample[original_index] = normalized[row : row + 1, 0]
+
+        if any(feature is None for feature in cls_by_sample):
+            raise RuntimeError("prompt routing did not produce every batch feature")
+        cls = torch.cat([feature for feature in cls_by_sample if feature is not None], dim=0)
+        uniform_prompt_count = int(prompt_counts[0]) if torch.all(prompt_counts == prompt_counts[0]) else -1
         return {
-            "x_norm_clstoken": normalized[:, 0],
-            "x_norm_tokens": normalized,
-            "prompt_count": prompts.shape[1],
+            "x_norm_clstoken": cls,
+            "x_norm_tokens": token_groups[0] if len(token_groups) == 1 else token_groups,
+            "prompt_count": uniform_prompt_count,
+            "prompt_counts": prompt_counts,
         }

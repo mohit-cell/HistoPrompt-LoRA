@@ -13,7 +13,7 @@ from torch.utils.data.distributed import DistributedSampler
 from torchvision.transforms.functional import pil_to_tensor
 
 from histoprompt_lora.data.camelyon17 import Camelyon17Metadata
-from histoprompt_lora.data.transforms import MultiCropConfig, make_multicrop_views
+from histoprompt_lora.data.transforms import MultiCropConfig, make_multicrop_views, view_seed
 from histoprompt_lora.models.backbones import load_dinov3_vits16
 from histoprompt_lora.models.prompts import DomainPromptBank, PromptedDINOv3
 from histoprompt_lora.ssl import DINOHead, DINOLoss, DINOTrainer, save_checkpoint
@@ -24,11 +24,15 @@ STD = torch.tensor((0.229, 0.224, 0.225)).view(3, 1, 1)
 
 
 class SourceCropDataset(Dataset):
-    def __init__(self, root: str | Path, *, limit: int, seed: int) -> None:
+    def __init__(self, root: str | Path, *, limit: int, seed: int,
+                 hospital_prompt_drop_probability: float = 0.5) -> None:
         records = list(Camelyon17Metadata(root).ssl_records())
         self.records = records if limit <= 0 else records[:limit]
         self.config = MultiCropConfig()
         self.seed = seed
+        if not 0.0 <= hospital_prompt_drop_probability <= 1.0:
+            raise ValueError("hospital-prompt drop probability must be in [0, 1]")
+        self.hospital_prompt_drop_probability = hospital_prompt_drop_probability
 
     def __len__(self) -> int:
         return len(self.records)
@@ -39,25 +43,33 @@ class SourceCropDataset(Dataset):
         with Image.open(record.image_path) as image:
             views = make_multicrop_views(image, record.sample_id, self.config, base_seed=self.seed)
         tensors = tuple((pil_to_tensor(view).float() / 255.0 - MEAN) / STD for view in views)
+        import random
+        drop_rng = random.Random(view_seed(record.sample_id, 8, base_seed=self.seed))
+        keep_hospital_prompt = drop_rng.random() >= self.hospital_prompt_drop_probability
         # Tumor labels are intentionally not returned to the SSL caller.
-        return {"views": tensors, "hospital_id": record.center, "sample_id": record.sample_id}
+        return {"views": tensors, "hospital_id": record.center,
+                "hospital_prompt_keep": keep_hospital_prompt, "sample_id": record.sample_id}
 
 
-def collate(batch: list[dict[str, object]]) -> tuple[list[torch.Tensor], torch.Tensor]:
+def collate(batch: list[dict[str, object]]) -> tuple[list[torch.Tensor], torch.Tensor, torch.Tensor]:
     views = [torch.stack([item["views"][view] for item in batch]) for view in range(8)]  # type: ignore[index]
     hospitals = torch.tensor([item["hospital_id"] for item in batch], dtype=torch.long)
-    return views, hospitals
+    prompt_mask = torch.tensor([item["hospital_prompt_keep"] for item in batch], dtype=torch.bool)
+    return views, hospitals, prompt_mask
 
 
 def encode_views(model: torch.nn.Module, views: list[torch.Tensor], hospitals: torch.Tensor,
-                 *, device: torch.device, chunk_size: int, mode: str) -> list[torch.Tensor]:
+                 hospital_prompt_mask: torch.Tensor, *, device: torch.device,
+                 chunk_size: int, mode: str) -> list[torch.Tensor]:
     """Encode view groups in larger batches to reduce Python/kernel-launch overhead."""
     outputs: list[torch.Tensor] = []
     for start in range(0, len(views), chunk_size):
         chunk = views[start : start + chunk_size]
         images = torch.cat(chunk, dim=0)
         routed_hospitals = hospitals.repeat(len(chunk))
-        result = model(images.to(device, non_blocking=True), routed_hospitals.to(device, non_blocking=True), mode=mode)
+        routed_mask = hospital_prompt_mask.repeat(len(chunk))
+        result = model(images.to(device, non_blocking=True), routed_hospitals.to(device, non_blocking=True),
+                       mode=mode, hospital_prompt_mask=routed_mask.to(device, non_blocking=True))
         outputs.extend(result["x_norm_clstoken"].chunk(len(chunk), dim=0))
     return outputs
 
@@ -82,10 +94,13 @@ def main() -> None:
     parser.add_argument("--resume", default="")
     parser.add_argument("--checkpoint-interval", type=int, default=1000,
                         help="save latest.pt every N optimizer steps")
+    parser.add_argument("--hospital-prompt-dropout", type=float, default=0.5,
+                        help="per-image probability of omitting hospital-specific prompts")
     args = parser.parse_args()
     if (args.limit < 0 or args.steps <= 0 or args.epochs < 0 or args.batch_size <= 0
-            or args.workers < 0 or args.view_chunk_size <= 0 or args.checkpoint_interval <= 0):
-        raise ValueError("limit/workers must be nonnegative; steps/epochs/batch/chunk/checkpoint interval must be positive/nonnegative")
+            or args.workers < 0 or args.view_chunk_size <= 0 or args.checkpoint_interval <= 0
+            or not 0.0 <= args.hospital_prompt_dropout <= 1.0):
+        raise ValueError("invalid limit/workers/steps/epochs/batch/chunk/checkpoint/dropout setting")
     distributed = "LOCAL_RANK" in __import__("os").environ
     rank = int(__import__("os").environ.get("RANK", "0"))
     local_rank = int(__import__("os").environ.get("LOCAL_RANK", "0"))
@@ -99,7 +114,10 @@ def main() -> None:
     if device.type == "cuda":
         torch.set_float32_matmul_precision("high")
     amp_enabled = args.amp and device.type == "cuda"
-    dataset = SourceCropDataset(args.dataset_root, limit=args.limit, seed=42)
+    dataset = SourceCropDataset(
+        args.dataset_root, limit=args.limit, seed=42,
+        hospital_prompt_drop_probability=args.hospital_prompt_dropout,
+    )
     sampler = DistributedSampler(dataset, num_replicas=world_size, rank=rank, shuffle=True)
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, sampler=sampler, drop_last=True,
                         collate_fn=collate, num_workers=args.workers,
@@ -173,19 +191,24 @@ def main() -> None:
         resume_microstep = 0
         for microstep in range(skip_microsteps + 1, microsteps_per_epoch + 1):
             try:
-                views, hospitals = next(iterator)
+                views, hospitals, hospital_prompt_mask = next(iterator)
             except StopIteration:
                 iterator = iter(loader)
-                views, hospitals = next(iterator)
+                views, hospitals, hospital_prompt_mask = next(iterator)
             views = [view.to(device, non_blocking=True) for view in views]
             hospitals = hospitals.to(device)
+            hospital_prompt_mask = hospital_prompt_mask.to(device)
             processed_microsteps += 1
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp_enabled):
                 with torch.inference_mode():
-                    teacher_features = encode_views(teacher, views[:2], hospitals, device=device,
-                                                    chunk_size=min(args.view_chunk_size, 2), mode="shared_and_hospital")
-                student_features = encode_views(student_ddp, views, hospitals, device=device,
-                                                chunk_size=args.view_chunk_size, mode="shared_and_hospital")
+                    teacher_features = encode_views(
+                        teacher, views[:2], hospitals, hospital_prompt_mask, device=device,
+                        chunk_size=min(args.view_chunk_size, 2), mode="shared_and_hospital",
+                    )
+                student_features = encode_views(
+                    student_ddp, views, hospitals, hospital_prompt_mask, device=device,
+                    chunk_size=args.view_chunk_size, mode="shared_and_hospital",
+                )
                 loss = trainer.train_batch(student_features, teacher_features)
             if microstep % args.accumulation_steps == 0:
                 total_optimizer_steps += 1
@@ -199,6 +222,7 @@ def main() -> None:
                                     scaler=trainer.scaler,
                                     epoch=epoch, step=total_optimizer_steps,
                                     config={"split": "source_train", "prompt_mode": "shared_and_hospital",
+                                            "hospital_prompt_dropout": args.hospital_prompt_dropout,
                                             "epochs": args.epochs, "microstep": microstep,
                                             "world_size": world_size})
         if distributed and torch.distributed.is_initialized():
@@ -214,14 +238,16 @@ def main() -> None:
                             optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
                             scaler=trainer.scaler,
                             epoch=epoch, step=total_optimizer_steps,
-                            config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs,
+                            config={"split": "source_train", "prompt_mode": "shared_and_hospital",
+                                    "hospital_prompt_dropout": args.hospital_prompt_dropout, "epochs": args.epochs,
                                     "microstep": microsteps_per_epoch, "world_size": world_size})
     if rank == 0:
         save_checkpoint(args.output, student=student, teacher=teacher, loss=trainer.dino_loss,
                         optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
                         scaler=trainer.scaler,
                         epoch=epochs, step=total_optimizer_steps,
-                        config={"split": "source_train", "prompt_mode": "shared_and_hospital", "epochs": args.epochs,
+                        config={"split": "source_train", "prompt_mode": "shared_and_hospital",
+                                "hospital_prompt_dropout": args.hospital_prompt_dropout, "epochs": args.epochs,
                                 "steps": args.steps, "microstep": microsteps_per_epoch, "world_size": world_size})
         print(f"completed source-train SSL run: {epochs} epoch(s), {total_optimizer_steps} optimizer steps")
         print(f"checkpoint: {Path(args.output).expanduser()}")
