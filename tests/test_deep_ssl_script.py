@@ -11,7 +11,9 @@ class DeepSSLScriptTests(unittest.TestCase):
         self.assertIn("DeepDomainPromptBank", source)
         self.assertIn("DeepPromptedDINOv3", source)
         self.assertIn('"prompt_depth": "deep"', source)
+        self.assertIn('"strict_hospital_updates": True', source)
         self.assertIn("hospital_prompt_dropout", source)
+        self.assertIn("first_epoch = start_epoch + 1", source)
 
 
 if __name__ == "__main__":

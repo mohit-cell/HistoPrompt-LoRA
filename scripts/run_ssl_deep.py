@@ -126,7 +126,12 @@ def main() -> None:
 
     epochs = args.epochs if args.epochs > 0 else 1
     microsteps_per_epoch = len(loader) if args.epochs > 0 else args.steps * args.accumulation_steps
-    first_epoch = start_epoch + 1 if resume_microstep >= microsteps_per_epoch else max(1, start_epoch)
+    if not args.resume:
+        first_epoch = 1
+    elif resume_microstep >= microsteps_per_epoch or resume_microstep == 0:
+        first_epoch = start_epoch + 1
+    else:
+        first_epoch = start_epoch
     started = time.perf_counter()
     processed_microsteps = 0
     for epoch in range(first_epoch, epochs + 1):
@@ -169,6 +174,7 @@ def main() -> None:
                         optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
                         scaler=trainer.scaler, epoch=epoch, step=total_steps,
                         config={"prompt_depth": "deep", "block_count": 12,
+                                "strict_hospital_updates": True,
                                 "split": "source_train", "prompt_mode": "shared_and_hospital",
                                 "hospital_prompt_dropout": args.hospital_prompt_dropout,
                                 "batch_size": args.batch_size, "accumulation_steps": args.accumulation_steps,
@@ -182,6 +188,7 @@ def main() -> None:
                 optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
                 scaler=trainer.scaler, epoch=epoch, step=total_steps,
                 config={"prompt_depth": "deep", "block_count": 12,
+                        "strict_hospital_updates": True,
                         "split": "source_train", "prompt_mode": "shared_and_hospital",
                         "hospital_prompt_dropout": args.hospital_prompt_dropout,
                         "batch_size": args.batch_size, "accumulation_steps": args.accumulation_steps,
@@ -192,6 +199,7 @@ def main() -> None:
         optimizer=optimizer, student_head=student_head, teacher_head=teacher_head,
         scaler=trainer.scaler, epoch=epochs, step=total_steps,
         config={"prompt_depth": "deep", "block_count": 12,
+                "strict_hospital_updates": True,
                 "split": "source_train", "prompt_mode": "shared_and_hospital",
                 "hospital_prompt_dropout": args.hospital_prompt_dropout,
                 "batch_size": args.batch_size, "accumulation_steps": args.accumulation_steps,
