@@ -128,7 +128,26 @@ def train_linear_probe(
         classifier.load_state_dict(best_state)
     classifier.eval()
     with torch.inference_mode():
-        final_train_loss = nn.functional.cross_entropy(classifier(train_features), train_labels)
+        if train_on_device:
+            final_train_loss = nn.functional.cross_entropy(classifier(train_features), train_labels)
+        else:
+            # Evaluate the final loss in the same mini-batch regime used for
+            # training; the feature tensor intentionally remains on CPU.
+            total_loss = 0.0
+            total_items = 0
+            dataset = torch.utils.data.TensorDataset(train_features, train_labels)
+            loader = torch.utils.data.DataLoader(
+                dataset, batch_size=cfg.batch_size, shuffle=False, drop_last=False,
+            )
+            for batch_features, batch_labels in loader:
+                batch_count = int(batch_labels.shape[0])
+                batch_logits = classifier(batch_features.to(device))
+                batch_loss = nn.functional.cross_entropy(batch_logits, batch_labels.to(device))
+                total_loss += float(batch_loss.cpu()) * batch_count
+                total_items += batch_count
+            if total_items == 0:
+                raise ValueError("train_features must be non-empty")
+            final_train_loss = torch.tensor(total_loss / total_items, device=device)
     with torch.inference_mode():
         logits = classifier(validation_features)
         predictions = logits.argmax(dim=1)
