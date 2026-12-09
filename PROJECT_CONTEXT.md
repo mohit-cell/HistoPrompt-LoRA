@@ -6,7 +6,7 @@
 - Shared upstream repository: `https://github.com/mohit-cell/HistoPrompt-LoRA.git`.
 - The local repository uses that shared repository as `origin`.
 - GitHub write access for `vineeth-23` is confirmed.
-- No model, dataset, training, or evaluation implementation exists yet.
+- The local Mohit development branch implements SSL adaptation and linear evaluation. See README.md for commands and configuration.
 - The workspace currently contains the assignment description, the reference proposal, and CVLab server instructions.
 - CVLab account access is unresolved: authentication to `bigeye` failed and must be corrected by the TA before cluster setup. No credential is stored here.
 
@@ -58,6 +58,12 @@ The proposal suggests the following starting hypothesis:
 These are hypotheses to test, not commitments. DINOv3, the last-two-block strategy, prompt types, prompt counts, insertion depth, LoRA rank and targets, teacher design, augmentations, image resolution, objective, and experiment matrix may all change.
 
 ## Current Working Hypotheses
+
+The December 3 implementation trains all original weights in blocks 11 and 12.
+The combined run adds four shared tokens, four source-hospital tokens, and
+hospital-specific rank-8 query/value updates in both blocks. Downstream probes
+use either the adapted backbone alone or the backbone with shared prompts.
+The README documents the implemented settings and validation protocol.
 
 These choices are reasonable first implementations but remain provisional:
 

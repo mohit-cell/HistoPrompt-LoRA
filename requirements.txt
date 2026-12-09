@@ -1,0 +1,9 @@
+# Install the CUDA-matched torch and torchvision pair first (see README).
+torch>=2.7
+torchvision>=0.22
+wilds==2.0.0
+setuptools<81
+numpy
+pandas>=2,<3
+pillow
+scikit-learn
