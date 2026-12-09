@@ -48,16 +48,3 @@ During SSL, blocks 11–12 were additionally trainable with learning rate `1e-5`
 4. Shared prompts improved source/ID performance, but did not improve unseen-hospital OOD-test performance in either experiment.
 5. Accuracy and ROC-AUC can disagree: the last-two shared model reached 85.10% OOD-test accuracy but only 0.8769 ROC-AUC, indicating weaker ranking quality across thresholds.
 6. The last-two experiment combines two changes—unfreezing blocks 11–12 and adding hospital-prompt dropout—so their individual effects are not isolated.
-
-## Checkpoint and reproducibility status
-
-- The last-two experiment completed 20 epochs and produced `epoch_001.pt` through `epoch_020.pt` plus `latest.pt`.
-- Checkpoints were backed up locally on the Mac under `checkpoints/ssl_last2_dropout_20/`.
-- All 20 checkpoint metadata checks passed, including prompt banks, final blocks, teacher/student heads, optimizer steps, and dropout configuration.
-- The corrected probe evaluator uses seed `123` and reseeds immediately before linear-probe initialization.
-
-## Cautions and next discussion points
-
-- OOD-test results were accessed after validation; this must be disclosed in any report.
-- The current evidence does not support claiming that shared prompts improve OOD generalization.
-- The next useful analysis is precision/recall/F1 and confusion matrices, followed by documenting the final model choice and its limitations.
