@@ -41,6 +41,7 @@ class LinearProbeConfig:
     epochs: int = 20
     learning_rate: float = 1e-3
     weight_decay: float = 1e-4
+    batch_size: int | None = None
 
 
 def train_linear_probe(
@@ -62,12 +63,19 @@ def train_linear_probe(
     except ImportError as exc:  # pragma: no cover - environment-dependent
         raise RuntimeError("PyTorch is required for linear-probe training") from exc
     cfg = config or LinearProbeConfig()
+    if cfg.batch_size is not None and cfg.batch_size <= 0:
+        raise ValueError("batch_size must be positive or None")
     if train_features.ndim != 2 or train_features.shape[1] != cfg.feature_dim:
         raise ValueError("train_features must have shape [N, feature_dim]")
     classifier = nn.Linear(cfg.feature_dim, cfg.classes).to(device)
     optimizer = torch.optim.AdamW(classifier.parameters(), lr=cfg.learning_rate, weight_decay=cfg.weight_decay)
-    train_features = train_features.to(device)
-    train_labels = train_labels.to(device)
+    # Keep mini-batch training data on CPU so the probe batch size controls
+    # feature transfer and classifier memory. Preserve the historical
+    # full-batch behavior when batch_size is None.
+    train_on_device = cfg.batch_size is None
+    if train_on_device:
+        train_features = train_features.to(device)
+        train_labels = train_labels.to(device)
     validation_features = validation_features.to(device)
     validation_labels = validation_labels.to(device)
     if (selection_features is None) != (selection_labels is None):
@@ -85,9 +93,26 @@ def train_linear_probe(
     for epoch in range(1, cfg.epochs + 1):
         classifier.train()
         optimizer.zero_grad(set_to_none=True)
-        loss = nn.functional.cross_entropy(classifier(train_features), train_labels)
-        loss.backward()
-        optimizer.step()
+        if train_on_device:
+            loss = nn.functional.cross_entropy(classifier(train_features), train_labels)
+            loss.backward()
+            optimizer.step()
+        else:
+            dataset = torch.utils.data.TensorDataset(train_features, train_labels)
+            loader = torch.utils.data.DataLoader(
+                dataset, batch_size=cfg.batch_size, shuffle=True, drop_last=False,
+            )
+            loss = None
+            for batch_features, batch_labels in loader:
+                batch_features = batch_features.to(device)
+                batch_labels = batch_labels.to(device)
+                optimizer.zero_grad(set_to_none=True)
+                batch_loss = nn.functional.cross_entropy(classifier(batch_features), batch_labels)
+                batch_loss.backward()
+                optimizer.step()
+                loss = batch_loss
+            if loss is None:
+                raise ValueError("train_features must be non-empty")
         if selection_features is not None:
             classifier.eval()
             with torch.inference_mode():

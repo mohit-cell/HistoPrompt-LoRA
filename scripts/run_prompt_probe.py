@@ -131,6 +131,8 @@ def main() -> None:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--resolution", type=int, default=96)
     parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--probe-batch-size", type=int, default=0,
+                        help="linear-probe mini-batch size; 0 preserves full-batch training")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--limit", type=int, default=None, help="limit each split for a smoke run")
     parser.add_argument("--probe-epochs", type=int, default=20)
@@ -141,8 +143,9 @@ def main() -> None:
     parser.add_argument("--include-ood-test", action="store_true",
                         help="explicitly evaluate official OOD test after configuration is frozen")
     args = parser.parse_args()
-    if args.batch_size <= 0 or args.workers < 0 or args.probe_epochs <= 0 or args.seed < 0:
-        raise ValueError("batch-size/probe-epochs must be positive; workers/seed must be nonnegative")
+    if (args.batch_size <= 0 or args.probe_batch_size < 0 or args.workers < 0
+            or args.probe_epochs <= 0 or args.seed < 0):
+        raise ValueError("batch sizes/probe-epochs must be valid; workers/seed must be nonnegative")
 
     seed_everything(args.seed)
     device = torch.device(args.device)
@@ -182,7 +185,10 @@ def main() -> None:
     classifier, id_metrics = train_linear_probe(
         features["source_train"][0], features["source_train"][1],
         features["source_id_val"][0], features["source_id_val"][1],
-        config=LinearProbeConfig(epochs=args.probe_epochs), device=device,
+        config=LinearProbeConfig(
+            epochs=args.probe_epochs,
+            batch_size=args.probe_batch_size or None,
+        ), device=device,
         selection_features=features["ood_val"][0] if args.select_best_on_ood_val else None,
         selection_labels=features["ood_val"][1] if args.select_best_on_ood_val else None,
     )

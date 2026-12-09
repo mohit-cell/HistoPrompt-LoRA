@@ -4,6 +4,11 @@ from histoprompt_lora.evaluation import accuracy, binary_roc_auc
 
 
 class LinearProbeMetricTests(unittest.TestCase):
+    def test_probe_config_accepts_explicit_mini_batch_size(self) -> None:
+        from histoprompt_lora.evaluation.linear_probe import LinearProbeConfig
+
+        self.assertEqual(LinearProbeConfig(batch_size=256).batch_size, 256)
+
     def test_accuracy(self) -> None:
         self.assertEqual(accuracy([0, 1, 1], [0, 0, 1]), 2 / 3)
 

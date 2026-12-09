@@ -16,6 +16,7 @@ class PromptProbeScriptTests(unittest.TestCase):
         self.assertIn('"ood_val"', source)
         self.assertIn("--include-ood-test", source)
         self.assertIn("--select-best-on-ood-val", source)
+        self.assertIn("--probe-batch-size", source)
 
     def test_probe_reseeds_after_feature_extraction(self) -> None:
         source = (Path(__file__).parents[1] / "scripts" / "run_prompt_probe.py").read_text(encoding="utf-8")
