@@ -1,5 +1,19 @@
 # Project Context
 
+## Deep-prompt experiment (approved 2026-12-09)
+
+The user approved a separate third experiment using true all-layer deep prompts.
+This run starts from the original pretrained DINOv3 checkpoint, keeps every
+backbone parameter frozen, and trains separate shared and strictly routed
+hospital-specific prompt banks before all 12 transformer blocks plus the
+temporary student DINO head. Hospital-specific prompt dropout remains 0.5 per
+source image, with one mask reused across views and teacher/student branches.
+Deep prompts are layer-local: inserted after CLS/register tokens before each
+block and removed after that block, so sequence length does not grow. Outputs
+must use a new output/ssl_deep_20/ directory; all prior checkpoints remain
+unchanged. Full training is blocked until the deep model passes focused tests
+and a CUDA smoke test.
+
 ## Approved follow-up configuration
 
 Strict hospital updates are required for new runs: hospital banks are separate
