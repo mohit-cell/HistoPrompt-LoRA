@@ -15,6 +15,7 @@ from histoprompt_lora.data import Camelyon17Metadata
 from histoprompt_lora.evaluation.features import extract_cls_features
 from histoprompt_lora.evaluation.linear_probe import LinearProbeConfig, evaluate_linear_probe, train_linear_probe
 from histoprompt_lora.models.backbones.dinov3 import load_dinov3_vits16
+from histoprompt_lora.utils import seed_everything
 
 
 class PatchDataset(Dataset):
@@ -75,14 +76,21 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--limit", type=int, default=None, help="limit each split for a smoke run")
     parser.add_argument("--epochs", type=int, default=20)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--select-best-on-ood-val", action="store_true")
+    parser.add_argument("--include-ood-test", action="store_true")
     args = parser.parse_args()
+    if args.seed < 0 or args.probe_batch_size < 0 or args.probe_learning_rate <= 0 or args.probe_weight_decay < 0:
+        raise ValueError("invalid seed or linear-probe optimizer setting")
+    seed_everything(args.seed)
     device = torch.device(args.device)
     adapter = Camelyon17Metadata(args.dataset_root)
     transform = make_transform(args.resolution)
     loader_kwargs = {"batch_size": args.batch_size, "num_workers": args.workers, "pin_memory": device.type == "cuda"}
 
     model = load_dinov3_vits16(Path(args.repo), Path(args.checkpoint)).to(device)
-    datasets = {split: PatchDataset(records_for_split(adapter, split, args.limit), transform) for split in ("source_train", "source_id_val", "ood_val")}
+    split_names = ("source_train", "source_id_val", "ood_val")
+    datasets = {split: PatchDataset(records_for_split(adapter, split, args.limit), transform) for split in split_names}
     loaders = {split: DataLoader(dataset, shuffle=False, **loader_kwargs) for split, dataset in datasets.items()}
     features = {}
     for split, loader in loaders.items():
@@ -91,6 +99,7 @@ def main() -> None:
 
     if args.probe_batch_size < 0 or args.probe_learning_rate <= 0 or args.probe_weight_decay < 0:
         raise ValueError("invalid linear-probe optimizer setting")
+    seed_everything(args.seed)
     classifier, id_metrics = train_linear_probe(
         features["source_train"][0], features["source_train"][1],
         features["source_id_val"][0], features["source_id_val"][1],
@@ -100,10 +109,19 @@ def main() -> None:
             weight_decay=args.probe_weight_decay,
             batch_size=args.probe_batch_size or None,
         ), device=device,
+        selection_features=features["ood_val"][0] if args.select_best_on_ood_val else None,
+        selection_labels=features["ood_val"][1] if args.select_best_on_ood_val else None,
     )
     # Evaluate the same classifier on OOD validation; do not refit on OOD data.
     ood_metrics = evaluate_linear_probe(classifier, features["ood_val"][0], features["ood_val"][1])
-    print({"id_val": id_metrics, "ood_val": ood_metrics})
+    metrics = {"id_val": id_metrics, "ood_val": ood_metrics}
+    if args.include_ood_test:
+        test_dataset = PatchDataset(records_for_split(adapter, "ood_test", args.limit), transform)
+        test_loader = DataLoader(test_dataset, shuffle=False, **loader_kwargs)
+        print(f"extracting ood_test: {len(test_dataset)} images")
+        test_features = extract_cls_features(model, test_loader, device=device)
+        metrics["ood_test"] = evaluate_linear_probe(classifier, test_features[0], test_features[1])
+    print(metrics)
 
 
 if __name__ == "__main__":

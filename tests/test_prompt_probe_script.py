@@ -31,6 +31,14 @@ class PromptProbeScriptTests(unittest.TestCase):
         test_extract = source.index('features["ood_test"] = extract_features')
         self.assertGreater(test_extract, probe_start)
 
+    def test_e0_supports_controlled_probe_options(self) -> None:
+        path = Path(__file__).parents[1] / "scripts" / "run_e0.py"
+        source = path.read_text(encoding="utf-8")
+        ast.parse(source)
+        self.assertIn("--probe-batch-size", source)
+        self.assertIn("--select-best-on-ood-val", source)
+        self.assertIn("--include-ood-test", source)
+
 
 if __name__ == "__main__":
     unittest.main()
