@@ -70,6 +70,8 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--probe-batch-size", type=int, default=0,
                         help="linear-probe mini-batch size; 0 preserves full-batch training")
+    parser.add_argument("--probe-learning-rate", type=float, default=1e-3)
+    parser.add_argument("--probe-weight-decay", type=float, default=1e-4)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--limit", type=int, default=None, help="limit each split for a smoke run")
     parser.add_argument("--epochs", type=int, default=20)
@@ -87,13 +89,15 @@ def main() -> None:
         print(f"extracting {split}: {len(datasets[split])} images")
         features[split] = extract_cls_features(model, loader, device=device)
 
-    if args.probe_batch_size < 0:
-        raise ValueError("probe-batch-size must be nonnegative")
+    if args.probe_batch_size < 0 or args.probe_learning_rate <= 0 or args.probe_weight_decay < 0:
+        raise ValueError("invalid linear-probe optimizer setting")
     classifier, id_metrics = train_linear_probe(
         features["source_train"][0], features["source_train"][1],
         features["source_id_val"][0], features["source_id_val"][1],
         config=LinearProbeConfig(
             epochs=args.epochs,
+            learning_rate=args.probe_learning_rate,
+            weight_decay=args.probe_weight_decay,
             batch_size=args.probe_batch_size or None,
         ), device=device,
     )
