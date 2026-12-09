@@ -136,6 +136,8 @@ def main() -> None:
     parser.add_argument("--probe-epochs", type=int, default=20)
     parser.add_argument("--seed", type=int, default=123, help="reproducible linear-probe initialization seed")
     parser.add_argument("--prompt-mode", choices=("shared", "shared_and_hospital", "disabled"), default="shared")
+    parser.add_argument("--select-best-on-ood-val", action="store_true",
+                        help="select the linear-probe epoch by OOD-validation accuracy")
     parser.add_argument("--include-ood-test", action="store_true",
                         help="explicitly evaluate official OOD test after configuration is frozen")
     args = parser.parse_args()
@@ -167,7 +169,8 @@ def main() -> None:
     loaders = {split: DataLoader(dataset, **loader_kwargs) for split, dataset in datasets.items()}
     features: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
     mode = args.prompt_mode
-    for split in splits:
+    evaluation_splits = ("source_train", "source_id_val", "ood_val")
+    for split in evaluation_splits:
         print(f"extracting {split} with prompt mode {mode}: {len(datasets[split])} images")
         features[split] = extract_features(model, loaders[split], mode=mode, device=device)
 
@@ -180,10 +183,14 @@ def main() -> None:
         features["source_train"][0], features["source_train"][1],
         features["source_id_val"][0], features["source_id_val"][1],
         config=LinearProbeConfig(epochs=args.probe_epochs), device=device,
+        selection_features=features["ood_val"][0] if args.select_best_on_ood_val else None,
+        selection_labels=features["ood_val"][1] if args.select_best_on_ood_val else None,
     )
     ood_metrics = evaluate_linear_probe(classifier, features["ood_val"][0], features["ood_val"][1])
     metrics = {"prompt_mode": mode, "id_val": id_metrics, "ood_val": ood_metrics}
     if args.include_ood_test:
+        print(f"extracting ood_test with prompt mode {mode}: {len(datasets['ood_test'])} images")
+        features["ood_test"] = extract_features(model, loaders["ood_test"], mode=mode, device=device)
         metrics["ood_test"] = evaluate_linear_probe(
             classifier, features["ood_test"][0], features["ood_test"][1],
         )

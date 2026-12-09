@@ -51,8 +51,10 @@ def train_linear_probe(
     *,
     config: LinearProbeConfig | None = None,
     device: str = "cpu",
+    selection_features: Any | None = None,
+    selection_labels: Any | None = None,
 ) -> tuple[Any, dict[str, float]]:
-    """Fit a linear classifier; the representation tensors remain frozen."""
+    """Fit a linear classifier; optionally select its epoch on a validation split."""
 
     try:
         import torch
@@ -68,13 +70,40 @@ def train_linear_probe(
     train_labels = train_labels.to(device)
     validation_features = validation_features.to(device)
     validation_labels = validation_labels.to(device)
-    for _ in range(cfg.epochs):
+    if (selection_features is None) != (selection_labels is None):
+        raise ValueError("selection features and labels must be provided together")
+    if selection_features is not None:
+        if selection_features.ndim != 2 or selection_features.shape[1] != cfg.feature_dim:
+            raise ValueError("selection_features must have shape [N, feature_dim]")
+        if selection_labels.ndim != 1 or selection_features.shape[0] != selection_labels.shape[0]:
+            raise ValueError("selection features and labels must have compatible lengths")
+        selection_features = selection_features.to(device)
+        selection_labels = selection_labels.to(device)
+    best_state = None
+    best_score = float("-inf")
+    selected_epoch = cfg.epochs
+    for epoch in range(1, cfg.epochs + 1):
         classifier.train()
         optimizer.zero_grad(set_to_none=True)
         loss = nn.functional.cross_entropy(classifier(train_features), train_labels)
         loss.backward()
         optimizer.step()
+        if selection_features is not None:
+            classifier.eval()
+            with torch.inference_mode():
+                selection_logits = classifier(selection_features)
+                selection_predictions = selection_logits.argmax(dim=1)
+            score = float((selection_predictions == selection_labels).float().mean().cpu())
+            if score > best_score:
+                best_score = score
+                selected_epoch = epoch
+                best_state = {name: value.detach().cpu().clone()
+                              for name, value in classifier.state_dict().items()}
+    if best_state is not None:
+        classifier.load_state_dict(best_state)
     classifier.eval()
+    with torch.inference_mode():
+        final_train_loss = nn.functional.cross_entropy(classifier(train_features), train_labels)
     with torch.inference_mode():
         logits = classifier(validation_features)
         predictions = logits.argmax(dim=1)
@@ -82,7 +111,9 @@ def train_linear_probe(
         labels = validation_labels.detach().cpu().tolist()
         preds = predictions.detach().cpu().tolist()
     roc_auc = binary_roc_auc(labels, scores) if len(set(labels)) == 2 else float("nan")
-    metrics = {"loss": float(loss.detach().cpu()), "accuracy": accuracy(labels, preds), "roc_auc": roc_auc}
+    metrics = {"loss": float(final_train_loss.detach().cpu()), "accuracy": accuracy(labels, preds), "roc_auc": roc_auc}
+    if best_state is not None:
+        metrics["selected_epoch"] = float(selected_epoch)
     return classifier, metrics
 
 
