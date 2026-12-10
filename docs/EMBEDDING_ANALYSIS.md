@@ -46,3 +46,11 @@ that run to choose a model or setting.
 - Confusion matrices, ROC, and precision-recall curves require predictions
   from the selected linear probe. Generate them from the same probe run, with
   OOD-test evaluated only after OOD-validation selection.
+
+## Probe diagnostics
+
+Use `scripts/run_probe_diagnostics.py` to train the standard mini-batch probe
+and save confusion matrices, ROC curves, precision-recall curves, and
+`diagnostics.json`. Pass `--adapted-checkpoint` for an adapted condition, or
+omit it for original DINOv3. Use separate output directories for every
+experiment and prompt mode.
