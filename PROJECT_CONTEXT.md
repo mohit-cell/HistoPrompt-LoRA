@@ -14,6 +14,17 @@ must use a new output/ssl_deep_20/ directory; all prior checkpoints remain
 unchanged. Full training is blocked until the deep model passes focused tests
 and a CUDA smoke test.
 
+## Embedding diagnostics (approved 2026-12-10)
+
+For final evaluation, compare original DINOv3, frozen shared-prompt
+adaptation, and last-two-block adaptation using identical deterministic sample
+IDs and preprocessing. `scripts/plot_embedding_analysis.py` saves 384-
+dimensional CLS embeddings, PCA/t-SNE views colored by tumor label and
+hospital, and quantitative cluster metrics. Run on OOD validation first; only
+after model and plot settings are frozen may the same diagnostic be repeated on
+OOD test. Confusion matrices and ROC/PR curves must use predictions from the
+selected mini-batch linear probe, not a new test-tuned classifier.
+
 ## Approved follow-up configuration
 
 Strict hospital updates are required for new runs: hospital banks are separate
