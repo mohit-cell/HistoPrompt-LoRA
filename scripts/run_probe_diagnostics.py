@@ -70,6 +70,11 @@ def _save_split_plots(plt: Any, metric_fns: Any, labels: np.ndarray, predictions
                       scores: np.ndarray, split: str, output: Path) -> dict[str, Any]:
     average_precision_score, confusion_matrix, precision_recall_curve, roc_auc_score, roc_curve = metric_fns
     matrix = confusion_matrix(labels, predictions, labels=[0, 1]).tolist()
+    true_negative, false_positive = matrix[0]
+    false_negative, true_positive = matrix[1]
+    precision = true_positive / (true_positive + false_positive) if true_positive + false_positive else 0.0
+    recall = true_positive / (true_positive + false_negative) if true_positive + false_negative else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
     fpr, tpr, _ = roc_curve(labels, scores)
     precision, recall, _ = precision_recall_curve(labels, scores)
     fig, ax = plt.subplots(figsize=(5, 4))
@@ -93,8 +98,14 @@ def _save_split_plots(plt: Any, metric_fns: Any, labels: np.ndarray, predictions
     ax.plot(recall, precision, label=f"AP {average_precision_score(labels, scores):.4f}")
     ax.set(xlabel="recall", ylabel="precision", title=f"{split}: precision-recall")
     ax.legend(frameon=False); fig.tight_layout(); fig.savefig(output / f"{split}_pr.png", dpi=180); plt.close(fig)
-    return {"confusion_matrix": matrix, "roc_auc": float(roc_auc_score(labels, scores)),
-            "average_precision": float(average_precision_score(labels, scores))}
+    return {
+        "confusion_matrix": matrix,
+        "precision_tumor": float(precision),
+        "recall_tumor": float(recall),
+        "f1_tumor": float(f1),
+        "roc_auc": float(roc_auc_score(labels, scores)),
+        "average_precision": float(average_precision_score(labels, scores)),
+    }
 
 
 def main() -> None:

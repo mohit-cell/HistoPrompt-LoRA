@@ -21,6 +21,9 @@ class ProbeDiagnosticsScriptTests(unittest.TestCase):
         self.assertIn("confusion_matrix.png", source)
         self.assertIn("_roc.png", source)
         self.assertIn("_pr.png", source)
+        self.assertIn('"precision_tumor"', source)
+        self.assertIn('"recall_tumor"', source)
+        self.assertIn('"f1_tumor"', source)
 
 
 if __name__ == "__main__":
