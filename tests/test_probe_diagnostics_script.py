@@ -24,6 +24,10 @@ class ProbeDiagnosticsScriptTests(unittest.TestCase):
         self.assertIn('"precision_tumor"', source)
         self.assertIn('"recall_tumor"', source)
         self.assertIn('"f1_tumor"', source)
+        self.assertIn('"precision_normal"', source)
+        self.assertIn('"specificity"', source)
+        self.assertIn('"balanced_accuracy"', source)
+        self.assertIn('"macro_f1"', source)
         self.assertIn('"accuracy"', source)
 
 

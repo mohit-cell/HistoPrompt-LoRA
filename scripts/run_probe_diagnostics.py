@@ -73,9 +73,15 @@ def _save_split_plots(plt: Any, metric_fns: Any, labels: np.ndarray, predictions
     true_negative, false_positive = matrix[0]
     false_negative, true_positive = matrix[1]
     accuracy = (true_negative + true_positive) / len(labels) if len(labels) else 0.0
-    precision = true_positive / (true_positive + false_positive) if true_positive + false_positive else 0.0
-    recall = true_positive / (true_positive + false_negative) if true_positive + false_negative else 0.0
-    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    precision_normal = true_negative / (true_negative + false_negative) if true_negative + false_negative else 0.0
+    recall_normal = true_negative / (true_negative + false_positive) if true_negative + false_positive else 0.0
+    f1_normal = (2 * precision_normal * recall_normal / (precision_normal + recall_normal)
+                 if precision_normal + recall_normal else 0.0)
+    precision_tumor = true_positive / (true_positive + false_positive) if true_positive + false_positive else 0.0
+    recall_tumor = true_positive / (true_positive + false_negative) if true_positive + false_negative else 0.0
+    f1_tumor = (2 * precision_tumor * recall_tumor / (precision_tumor + recall_tumor)
+                if precision_tumor + recall_tumor else 0.0)
+    balanced_accuracy = (recall_normal + recall_tumor) / 2.0
     fpr, tpr, _ = roc_curve(labels, scores)
     precision, recall, _ = precision_recall_curve(labels, scores)
     fig, ax = plt.subplots(figsize=(5, 4))
@@ -102,9 +108,17 @@ def _save_split_plots(plt: Any, metric_fns: Any, labels: np.ndarray, predictions
     return {
         "confusion_matrix": matrix,
         "accuracy": float(accuracy),
-        "precision_tumor": float(precision),
-        "recall_tumor": float(recall),
-        "f1_tumor": float(f1),
+        "precision_normal": float(precision_normal),
+        "recall_normal": float(recall_normal),
+        "f1_normal": float(f1_normal),
+        "precision_tumor": float(precision_tumor),
+        "recall_tumor": float(recall_tumor),
+        "f1_tumor": float(f1_tumor),
+        "specificity": float(recall_normal),
+        "balanced_accuracy": float(balanced_accuracy),
+        "macro_f1": float((f1_normal + f1_tumor) / 2.0),
+        "support_normal": int(true_negative + false_positive),
+        "support_tumor": int(false_negative + true_positive),
         "roc_auc": float(roc_auc_score(labels, scores)),
         "average_precision": float(average_precision_score(labels, scores)),
     }
@@ -168,7 +182,20 @@ def main() -> None:
                                  weight_decay=args.probe_weight_decay, batch_size=args.probe_batch_size),
         device=device, selection_features=features["ood_val"][0], selection_labels=features["ood_val"][1],
     )
-    results: dict[str, Any] = {"id_val": id_metrics}
+    results: dict[str, Any] = {"config": {
+        "prompt_mode": args.prompt_mode if args.adapted_checkpoint else "disabled",
+        "resolution": args.resolution,
+        "probe_batch_size": args.probe_batch_size,
+        "probe_learning_rate": args.probe_learning_rate,
+        "probe_weight_decay": args.probe_weight_decay,
+        "probe_epochs": args.probe_epochs,
+        "seed": args.seed,
+    }}
+    id_labels, id_predictions, id_scores = _predictions(classifier, *features["source_id_val"])
+    results["id_val"] = {
+        **id_metrics,
+        **_save_split_plots(plt, metric_fns, id_labels, id_predictions, id_scores, "id_val", output),
+    }
     for split in ("ood_val", "ood_test") if args.include_ood_test else ("ood_val",):
         labels, predictions, scores = _predictions(classifier, *features[split])
         results[split] = _save_split_plots(plt, metric_fns, labels, predictions, scores, split, output)
