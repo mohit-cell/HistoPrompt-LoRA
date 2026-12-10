@@ -24,6 +24,7 @@ class ProbeDiagnosticsScriptTests(unittest.TestCase):
         self.assertIn('"precision_tumor"', source)
         self.assertIn('"recall_tumor"', source)
         self.assertIn('"f1_tumor"', source)
+        self.assertIn('"accuracy"', source)
 
 
 if __name__ == "__main__":

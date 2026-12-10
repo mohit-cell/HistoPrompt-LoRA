@@ -72,6 +72,7 @@ def _save_split_plots(plt: Any, metric_fns: Any, labels: np.ndarray, predictions
     matrix = confusion_matrix(labels, predictions, labels=[0, 1]).tolist()
     true_negative, false_positive = matrix[0]
     false_negative, true_positive = matrix[1]
+    accuracy = (true_negative + true_positive) / len(labels) if len(labels) else 0.0
     precision = true_positive / (true_positive + false_positive) if true_positive + false_positive else 0.0
     recall = true_positive / (true_positive + false_negative) if true_positive + false_negative else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
@@ -100,6 +101,7 @@ def _save_split_plots(plt: Any, metric_fns: Any, labels: np.ndarray, predictions
     ax.legend(frameon=False); fig.tight_layout(); fig.savefig(output / f"{split}_pr.png", dpi=180); plt.close(fig)
     return {
         "confusion_matrix": matrix,
+        "accuracy": float(accuracy),
         "precision_tumor": float(precision),
         "recall_tumor": float(recall),
         "f1_tumor": float(f1),
