@@ -83,7 +83,7 @@ def _save_split_plots(plt: Any, metric_fns: Any, labels: np.ndarray, predictions
                 if precision_tumor + recall_tumor else 0.0)
     balanced_accuracy = (recall_normal + recall_tumor) / 2.0
     fpr, tpr, _ = roc_curve(labels, scores)
-    precision, recall, _ = precision_recall_curve(labels, scores)
+    precision_curve, recall_curve, _ = precision_recall_curve(labels, scores)
     fig, ax = plt.subplots(figsize=(5, 4))
     image = ax.imshow(matrix, cmap="Blues")
     fig.colorbar(image, ax=ax)
@@ -102,7 +102,7 @@ def _save_split_plots(plt: Any, metric_fns: Any, labels: np.ndarray, predictions
     ax.legend(frameon=False); fig.tight_layout(); fig.savefig(output / f"{split}_roc.png", dpi=180); plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(5, 4))
-    ax.plot(recall, precision, label=f"AP {average_precision_score(labels, scores):.4f}")
+    ax.plot(recall_curve, precision_curve, label=f"AP {average_precision_score(labels, scores):.4f}")
     ax.set(xlabel="recall", ylabel="precision", title=f"{split}: precision-recall")
     ax.legend(frameon=False); fig.tight_layout(); fig.savefig(output / f"{split}_pr.png", dpi=180); plt.close(fig)
     return {

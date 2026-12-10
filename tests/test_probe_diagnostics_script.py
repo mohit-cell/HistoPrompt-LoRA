@@ -29,6 +29,7 @@ class ProbeDiagnosticsScriptTests(unittest.TestCase):
         self.assertIn('"balanced_accuracy"', source)
         self.assertIn('"macro_f1"', source)
         self.assertIn('"accuracy"', source)
+        self.assertIn("precision_curve, recall_curve", source)
 
 
 if __name__ == "__main__":
